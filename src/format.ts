@@ -52,7 +52,11 @@ export const markdownToTelegramHtml = (markdown: string): string => {
   // 8. Strikethrough: ~~text~~
   text = text.replace(/~~([^~\n]+)~~/g, '<s>$1</s>')
 
-  // 9. Restore stashed blocks
+  // 9. Quote lines (> text) become one collapsed, tap-to-expand block per run of lines
+  text = text.replace(/^&gt; ?.*(?:\n&gt; ?.*)*/gm, (block) =>
+    `<blockquote expandable>${block.replace(/^&gt; ?/gm, '')}</blockquote>`)
+
+  // 10. Restore stashed blocks
   return text.replace(/\x00(\d+)\x00/g, (_match, index) => stashed[Number(index)] ?? '')
 }
 
