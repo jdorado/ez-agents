@@ -39,3 +39,10 @@ test('converts strikethrough and headers', () => {
   assert.match(html, /<b>Title<\/b>/)
   assert.match(html, /<s>obsolete<\/s>/)
 })
+
+test('collapses consecutive quote lines into one expandable blockquote', () => {
+  const md = '**Verdict:** act.\n\n> - first **fact**\n> - second\n\nNext: go'
+  assert.equal(markdownToTelegramHtml(md),
+    '<b>Verdict:</b> act.\n\n<blockquote expandable>- first <b>fact</b>\n- second</blockquote>\n\nNext: go')
+  assert.equal(markdownToTelegramHtml('1 > 0 and a>b'), '1 &gt; 0 and a&gt;b')
+})

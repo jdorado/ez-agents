@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Telegram messages fold quote lines: consecutive lines starting with `>` render as one tap-to-expand blockquote, so a brief can keep supporting detail collapsed. `ezenciel-agents-message --help` now lists the Markdown Telegram renders.
+
 ## 0.86.0
 
 - An admin fault channel for isolated agents (#392). `ezenciel-agents-message --admin --receipt <receipt ID>` reports a failed plugin invocation to an operator-configured Telegram chat (`EZ_ADMIN_TELEGRAM_BOT_TOKEN`, `EZ_ADMIN_TELEGRAM_CHAT_ID`, `EZ_ADMIN_AGENT_NAME`, all three or none, in the relay's private env file). The relay renders the message from its own receipt of the invocation, so the agent chooses neither the text nor the recipient; `ez` prints `ez receipt: <id>` when a plugin call fails, or `ez receipt: none (...)` when the relay stored none. One message per receipt; a failed send exits non-zero with "Admin fault NOT delivered" and can be sent again. Unset, the command fails and never falls back to the owner chat. New `docs/event-woken-desk-agent.md` describes an isolated, event-woken agent with a read-only plugin preflight.

@@ -17,6 +17,7 @@ if (rawArgs.includes('--help') || rawArgs.includes('-h')) {
   console.log('History: ezenciel-agents-message history [--limit 1..50] [--message-id ID] (read-only; current application binding and scope, or bound Telegram chat). --message-id is Telegram-only.')
   console.log('Authenticated run: sends use its bound channel (application inbox or paired Telegram chat). Delivery receipts confirm that destination; uncertain sends must not be retried without readback.')
   console.log('Text: --text decodes \\n as a newline and \\\\ as a literal backslash; --text-file preserves file content.')
+  console.log('Telegram renders Markdown: **bold**, *italic*, `code`, [label](url), # header as bold; consecutive lines starting with > fold into one tap-to-expand block.')
   process.exit(0)
 }
 
