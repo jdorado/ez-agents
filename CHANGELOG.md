@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.87.0
 
 - Telegram messages fold quote lines: consecutive lines starting with `>` render as one tap-to-expand blockquote, so a brief can keep supporting detail collapsed. `ezenciel-agents-message --help` now lists the Markdown Telegram renders.
 
