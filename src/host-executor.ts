@@ -13,7 +13,7 @@ import { activeSetup } from './runs.js'
 import { startupLine, startupObserver, usesAccountPool } from './setup-fallback.js'
 import { telemetryLine, telemetryObserver } from './run-telemetry.js'
 import { parseIsolationClass, type IsolationClass } from './isolation.js'
-import { authProfileStatus, readModels, sameEngine, validateSelection, validateOpencodeProviders, type ModelChoice } from './ai.js'
+import { authProfileStatus, readModels, sameEngine, SelectionUnavailableError, validateSelection, validateOpencodeProviders, type ModelChoice } from './ai.js'
 import type { ChildProcess } from 'node:child_process'
 import { packageVersion } from './version.js'
 import { installedPluginVersions } from './software-status.js'
@@ -354,7 +354,10 @@ export const serveHostExecutor = async (installation: HostInstallation, signal: 
             } catch (error) {
               // A failure after launch reports the run failed: never leave its CLI running unobserved.
               if (job) terminateJob(job.child)
-              if (error instanceof CliUnavailableError) emit({stream:'stdout',text:startupLine({workBegan:false,rejection:{category:'cli-unavailable'}})+'\n'})
+              // A missing CLI or a selection the client refuses never reached the model:
+              // a typed pre-run rejection lets the occurrence continue on its next setup.
+              const category = error instanceof CliUnavailableError ? 'cli-unavailable' : error instanceof SelectionUnavailableError ? 'provider-rejected' : undefined
+              if (category) emit({stream:'stdout',text:startupLine({workBegan:false,rejection:{category}})+'\n'})
               emit({stream:'stderr',text:'Host CLI execution failed: '+redactFailure(error instanceof Error ? error.message : 'Unknown error')+'\n'}); emit({stream:'exit',code:1}) }
             finally {
               if(cancellation)clearInterval(cancellation)

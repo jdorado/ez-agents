@@ -16,6 +16,7 @@ import { executionDefaults } from '../src/model-policy.js'
 import { workspaceLease } from '../src/plugins/workspace-lease.mjs'
 import { ControlStore } from '../src/control-state.js'
 import { Scripts } from '../src/scripts.js'
+import { attemptFailure, startupObserver } from '../src/setup-fallback.js'
 
 test('host restart replaces a lock whose PID was reused by another process',async()=>{
   const root=await mkdtemp(path.join(tmpdir(),'ez-host-reused-pid-'))
@@ -674,4 +675,33 @@ test('retiring native generation preserves its run while the replacement claims 
  children.get('r_new_generation')!.stdin!.end('done')
  await wait(async()=>(await readFile(path.join(directory,'r_new_generation.events'),'utf8')).includes('"stream":"exit"'))
  assert.match(await readFile(path.join(directory,'r_new_generation.events'),'utf8'),/"stream":"exit","code":0/)
+})
+
+test('a scheduled setup the host catalog refuses is a pre-run rejection that continues to the fallback', async () => {
+  const root=await mkdtemp(path.join(tmpdir(),'ez-host-catalog-refusal-'))
+  const workspace=path.join(root,'mind'),controlDir=path.join(root,'control'),directory=path.join(controlDir,'host-executor')
+  const abort=new AbortController(),oldPath=process.env.PATH
+  let server:Promise<void>|undefined,launched=false
+  try {
+    await mkdir(workspace);await mkdir(directory,{recursive:true})
+    await writeFile(path.join(root,'claude'),'#!/bin/sh\nexit 0\n',{mode:0o700})
+    process.env.PATH=root+path.delimiter+oldPath
+    await ownerRun(controlDir,'tg_pair')
+    const runs=new RunStore(controlDir)
+    await runs.create({id:'r_haiku',chatId:101,telegramUserId:101,texts:['check'],
+      execution:{sessionId:crypto.randomUUID(),preset:{id:'haiku',name:'Haiku',cli:'claude',model:'haiku'},fallbacks:[{id:'astra',name:'Astra',cli:'codex',model:'gpt-6.2-astra',effort:'medium'}]},
+      scheduled:{id:'checker-haiku',revision:'v1',dueAt:new Date().toISOString(),pairedAt:new Date().toISOString()}})
+    await runs.patch('r_haiku',{status:'running'})
+    server=serveHostExecutor({cli:'grok',agents:[{name:'test',workspace,controlDir,binDir:root}]},abort.signal,async()=>{launched=true;throw new Error('must not launch')},
+      async()=>[{cli:'claude',model:'sonnet',name:'Sonnet',efforts:['medium']}])
+    for(let n=0;n<300;n++){try{await readFile(path.join(directory,'heartbeat.json'));break}catch{await new Promise(r=>setTimeout(r,20))}}
+    await writeFile(path.join(directory,'r_haiku.request.json'),JSON.stringify({texts:['check'],options:{cli:'claude',model:'haiku'}}))
+    let events=''
+    for(let n=0;n<300;n++){try{events=await readFile(path.join(directory,'r_haiku.events'),'utf8');if(events.includes('"stream":"exit"'))break}catch{}await new Promise(r=>setTimeout(r,20))}
+    assert.match(events,/Model haiku is not in the installed client catalog for claude/)
+    assert.equal(launched,false)
+    const observer=startupObserver()
+    for(const event of events.trim().split('\n').map(line=>JSON.parse(line)))if(event.stream==='stdout')observer.write(event.text)
+    assert.deepEqual(attemptFailure(observer.result()),{category:'provider-rejected',continues:true})
+  } finally {abort.abort();await server;process.env.PATH=oldPath;await rm(root,{recursive:true,force:true})}
 })
