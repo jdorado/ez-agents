@@ -211,6 +211,12 @@ export function validate(m,d,files) {
   }
 }
 // Operator-owned folder bindings remain separate from portable package descriptors.
+// A plugin's containers can write a folder the agent owns (its workspace, a shared or additional workspace, any granted
+// root) only through a writable operator folder: the workspace mount is always read-only and volumes are plugin-private.
+// A call into a plugin with one, on any of its services, keeps the agent writer lease; other calls need none.
+export function writesAgentFolders(config, record) {
+  return folderMounts(config, record).some(f => f.writable === true);
+}
 export function folderMounts(config, record) {
   const mounts = config.folders?.[record.manifest.id] || [];
   if (!Array.isArray(mounts)) throw Error('Invalid folder bindings');
@@ -565,7 +571,7 @@ export async function prepareCommand(home,alias,args,{revision,exclude,publish,i
     }
     const invocationRelease=invocation?await invocationLease(home,container):undefined;
     const release=(invocationRelease||contextFile)?(async()=>{try{if(contextFile)await fs.rm(contextFile,{force:true});}finally{await invocationRelease?.();}}):undefined;
-    return {container,plugin:record.manifest.id,revision:record.revision,contextFile,argv:quietCompose([...composeArgs(record),...(contextFile?['--file',contextFile]:[]),'run','--rm','--no-deps','-T','--name',container,...(publish?['--publish',publish]:[]),'--entrypoint',binding.argv[0],binding.service,...binding.argv.slice(1),...record.manifest.commands[alias].args,...args,...(binding.suffix||[])]),release};
+    return {container,plugin:record.manifest.id,revision:record.revision,writesAgentFolders:writesAgentFolders(config,record),contextFile,argv:quietCompose([...composeArgs(record),...(contextFile?['--file',contextFile]:[]),'run','--rm','--no-deps','-T','--name',container,...(publish?['--publish',publish]:[]),'--entrypoint',binding.argv[0],binding.service,...binding.argv.slice(1),...record.manifest.commands[alias].args,...args,...(binding.suffix||[])]),release};
   },{allowInvocations:true,waitMs:5000,upgradeWaitMs:invocation?300000:0,signal});
 }
 export async function init(home,workspace,catalogFile,hostConfig,standalone=false) {
