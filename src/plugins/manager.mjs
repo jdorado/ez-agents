@@ -211,10 +211,11 @@ export function validate(m,d,files) {
   }
 }
 // Operator-owned folder bindings remain separate from portable package descriptors.
-// A command container writes the agent workspace only through a writable operator folder that overlaps it:
-// the workspace mount itself is always read-only. Such calls keep the agent writer lease; others need none.
-export function writesWorkspace(config, record, service) {
-  return folderMounts(config, record).some(f => f.service === service && f.writable === true && (childOf(f.source, config.workspace) || childOf(config.workspace, f.source)));
+// A plugin's containers can write a folder the agent owns (its workspace, a shared or additional workspace, any granted
+// root) only through a writable operator folder: the workspace mount is always read-only and volumes are plugin-private.
+// A call into a plugin with one, on any of its services, keeps the agent writer lease; other calls need none.
+export function writesAgentFolders(config, record) {
+  return folderMounts(config, record).some(f => f.writable === true);
 }
 export function folderMounts(config, record) {
   const mounts = config.folders?.[record.manifest.id] || [];
@@ -570,7 +571,7 @@ export async function prepareCommand(home,alias,args,{revision,exclude,publish,i
     }
     const invocationRelease=invocation?await invocationLease(home,container):undefined;
     const release=(invocationRelease||contextFile)?(async()=>{try{if(contextFile)await fs.rm(contextFile,{force:true});}finally{await invocationRelease?.();}}):undefined;
-    return {container,plugin:record.manifest.id,revision:record.revision,writesWorkspace:writesWorkspace(config,record,binding.service),contextFile,argv:quietCompose([...composeArgs(record),...(contextFile?['--file',contextFile]:[]),'run','--rm','--no-deps','-T','--name',container,...(publish?['--publish',publish]:[]),'--entrypoint',binding.argv[0],binding.service,...binding.argv.slice(1),...record.manifest.commands[alias].args,...args,...(binding.suffix||[])]),release};
+    return {container,plugin:record.manifest.id,revision:record.revision,writesAgentFolders:writesAgentFolders(config,record),contextFile,argv:quietCompose([...composeArgs(record),...(contextFile?['--file',contextFile]:[]),'run','--rm','--no-deps','-T','--name',container,...(publish?['--publish',publish]:[]),'--entrypoint',binding.argv[0],binding.service,...binding.argv.slice(1),...record.manifest.commands[alias].args,...args,...(binding.suffix||[])]),release};
   },{allowInvocations:true,waitMs:5000,upgradeWaitMs:invocation?300000:0,signal});
 }
 export async function init(home,workspace,catalogFile,hostConfig,standalone=false) {

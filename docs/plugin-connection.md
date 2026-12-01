@@ -64,9 +64,9 @@ environment. Calls have a 30-second timeout and 256 KiB combined output limit;
 connection frames are limited to 1 MiB. Connection closure aborts pending calls
 and removes their exact command containers. There is no automatic retry.
 
-A call that can write the agent workspace (its service has a writable operator
-folder overlapping the workspace, or the call saves an `output` artifact) takes the
-same fail-fast workspace lease as native jobs. Every other call sees the workspace
+A call that can write a folder the agent owns (its plugin has a writable operator
+folder on any service, or the call saves an `output` artifact) takes the same
+fail-fast workspace lease as native jobs. Every other call sees the workspace
 read-only at most, so it takes no lease and runs beside agent work. Host
 foreground and scheduled turns share that lease until both finish. Native work
 stays pending while a writing call runs; writing calls refuse pending/running

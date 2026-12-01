@@ -112,9 +112,9 @@ export async function connect(home,alias,args,{input=process.stdin,output=proces
     },
     listNative:()=>nativeCommands().map(item=>({...item,available:!!nativeBinding&&(item.command!=='message'||!!deliveryContext)})),
     executeNative:(args,options)=>nativeTasks(home,args,{...options,deliveryContext}),
-    // Only a call that can write the agent workspace (a writable folder over it, or a saved output artifact) takes the
+    // Only a call that can write agent folders (its plugin has a writable folder, or it saves an output artifact) takes the
     // writer lease and refuses pending agent work; it names the command container so a dead holder's lease is recoverable.
-    execute:async(a,argv,options)=>{const c=await prepareCommand(home,a,argv,{revision:options.revision,exclude:command.plugin});let release;try {release=options.invocation&&(c.writesWorkspace||options.output!==undefined)?await invokeLease(home,c.container):undefined;if(options.signal.aborted)throw Error('Request cancelled');const execute=overrides=>run(c.argv,{...options,...overrides,container:c.container,capture:true,timeoutMs:30000,maxBytes:262144});return options.output===undefined?await execute({}):await commandArtifact(config.workspace,options.output,execute,{signal:options.signal});}finally{if(c.contextFile)await fs.rm(c.contextFile,{force:true}).catch(()=>{});await release?.();}},
+    execute:async(a,argv,options)=>{const c=await prepareCommand(home,a,argv,{revision:options.revision,exclude:command.plugin});let release;try {release=options.invocation&&(c.writesAgentFolders||options.output!==undefined)?await invokeLease(home,c.container):undefined;if(options.signal.aborted)throw Error('Request cancelled');const execute=overrides=>run(c.argv,{...options,...overrides,container:c.container,capture:true,timeoutMs:30000,maxBytes:262144});return options.output===undefined?await execute({}):await commandArtifact(config.workspace,options.output,execute,{signal:options.signal});}finally{if(c.contextFile)await fs.rm(c.contextFile,{force:true}).catch(()=>{});await release?.();}},
     sendClient:frame=>send(output,frame),sendPlugin:frame=>send(child?.stdin,frame)});
   const onInput=jsonLines(frame=>protocol.client(frame),fail),onEnd=()=>{protocol.close();abort.abort();};
   const onSignal=()=>{protocol.close();abort.abort();};

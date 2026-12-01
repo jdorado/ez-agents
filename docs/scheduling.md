@@ -349,7 +349,8 @@ scheduled turns queue only when their limit is occupied. A long scheduled goal t
 use the existing admission and executor path, with separate native sessions.
 They share the agent-owned Markdown workspace: the agent coordinates shared file
 updates, and plugins enforce canonical record-write guards. The host keeps plugin
-workspace invocations excluded until all native turns finish.
+invocations that can write agent folders excluded until all native turns finish
+([plugin connections](plugin-connection.md)).
 The agent decides when to send through the message CLI.
 A recurring schedule has at most one pending or active occurrence unless it sets
 `--overlap N` (2 to 20): then up to N occurrences may be queued or running at once,

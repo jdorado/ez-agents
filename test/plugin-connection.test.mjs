@@ -5,7 +5,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { connectionProtocol,jsonLines } from '../src/plugins/connection.mjs';
 import { workspaceLease,invokeLease,recoverNativeLease } from '../src/plugins/workspace-lease.mjs';
-import { writesWorkspace } from '../src/plugins/manager.mjs';
+import { writesAgentFolders } from '../src/plugins/manager.mjs';
 import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 const tick=()=>new Promise(resolve=>setImmediate(resolve));
@@ -67,14 +67,12 @@ test('shared workspace lease excludes concurrent writers and refuses queued nati
     await fs.mkdir(path.join(dir,'host-executor'));await fs.writeFile(path.join(dir,'host.json'),JSON.stringify({agents:[{toolsHome:dir,workspace:dir,controlDir:dir}]}));await fs.writeFile(path.join(dir,'config.json'),JSON.stringify({hostConfig:path.join(dir,'host.json'),workspace:dir}));await fs.writeFile(path.join(dir,'host-executor','r.request.json'),'{}');await assert.rejects(invokeLease(dir),/pending/);await fs.rm(path.join(dir,'host-executor','r.request.json'));const unlock=await invokeLease(dir);await unlock();
   }finally{await fs.rm(dir,{recursive:true,force:true});}
 });
-test('only a command that can write the agent workspace needs the writer lease',()=>{
+test('only a call into a plugin with a writable folder needs the writer lease',()=>{
   const record={manifest:{id:'p'},deployment:{services:{read:{volumes:{state:'/state'},workspace:true},write:{volumes:{state:'/state'}}}}};
   const config=(folders)=>({workspace:'/agent/mind',folders:{p:folders}});
-  assert.equal(writesWorkspace(config([]),record,'read'),false);
-  assert.equal(writesWorkspace(config([{service:'write',source:'/agent/mind',target:'/state/files'}]),record,'write'),false);
-  assert.equal(writesWorkspace(config([{service:'write',source:'/agent/other',target:'/state/files',writable:true}]),record,'write'),false);
-  assert.equal(writesWorkspace(config([{service:'write',source:'/agent/mind',target:'/state/files',writable:true}]),record,'read'),false);
-  for(const source of ['/agent/mind','/agent/mind/notes','/agent'])assert.equal(writesWorkspace(config([{service:'write',source,target:'/state/files',writable:true}]),record,'write'),true);
+  assert.equal(writesAgentFolders({workspace:'/agent/mind'},record),false);
+  assert.equal(writesAgentFolders(config([{service:'write',source:'/agent/mind',target:'/state/files'}]),record),false);
+  for(const source of ['/agent/mind','/agent/shared','/elsewhere'])assert.equal(writesAgentFolders(config([{service:'write',source,target:'/state/files',writable:true}]),record),true);
 });
 test('workspace lease contention tolerates a concurrent owner release',async()=>{
   const dir=await fs.mkdtemp(path.join(os.tmpdir(),'ez-lease-release-'));

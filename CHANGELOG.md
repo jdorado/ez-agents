@@ -2,7 +2,7 @@
 
 ## 0.88.0
 
-- A plugin connection's call that cannot write the agent workspace no longer takes the workspace writer lease or refuses pending agent work. Before, every `tools.invoke` from a connected plugin (a voice listener's side coach, for example) failed with "Agent has pending or running work" whenever the agent had a turn queued or running. A call still takes the lease, unchanged, when its service has a writable operator folder overlapping the workspace or when it saves an `output` artifact; the workspace mount itself is always read-only.
+- A plugin connection's call that cannot write the agent workspace no longer takes the workspace writer lease or refuses pending agent work. Before, every `tools.invoke` from a connected plugin (a voice listener's side coach, for example) failed with "Agent has pending or running work" whenever the agent had a turn queued or running. A call still takes the lease, unchanged, when its plugin has a writable operator folder on any service (the only way its containers can write the workspace, a shared or additional workspace or another granted root) or when it saves an `output` artifact; the workspace mount itself is always read-only.
 
 ## 0.87.0
 
