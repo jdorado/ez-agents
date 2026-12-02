@@ -244,7 +244,7 @@ export async function perform(home,job,hooks) {
       }
         }finally{if(hooks.preserveRuns)await fs.rm(pause,{force:true});}
       };
-      if(hooks.preserveRuns)await locked(home,activate,{drainInvocations:true,signal:hooks.signal});else await activate();
+      if(hooks.preserveRuns)await locked(home,activate,{drainInvocations:true,upgradeWaitMs:300000,signal:hooks.signal});else await activate();
     } else {
       const old=next.old.record;
       const secrets=await read(path.join(home,'packages',job.target,'secrets.json')).catch(e=>{if(e.code==='ENOENT')return {};throw e;});
@@ -275,7 +275,7 @@ export async function perform(home,job,hooks) {
           job.runtimeVerified=running;
           return await complete();
         } catch(error) { return fail(error,{...hooks,registryLocked:true}); }
-      },{drainInvocations:true,signal:hooks.signal});
+      },{drainInvocations:true,upgradeWaitMs:300000,signal:hooks.signal});
     }
     return await complete();
   }catch(error){return fail(error,hooks);}
@@ -283,7 +283,7 @@ export async function perform(home,job,hooks) {
 }
 export async function recover(home,job,hooks) {
   if(job.target!=='main'&&job.rollback&&!hooks.registryLocked)
-    return locked(home,()=>recover(home,job,{...hooks,registryLocked:true}),{drainInvocations:true,signal:hooks.signal});
+    return locked(home,()=>recover(home,job,{...hooks,registryLocked:true}),{drainInvocations:true,upgradeWaitMs:300000,signal:hooks.signal});
   const run=hooks.execute||execute,{config}=await state(home);
   try {
     if(job.rollback) {

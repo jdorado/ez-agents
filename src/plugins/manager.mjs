@@ -72,7 +72,12 @@ async function invocationLease(home,container) {
   await stewardOwned(file);
   return async()=>{await fs.rm(file,{force:true});};
 }
-export async function locked(home, fn, {allowInvocations=false, waitMs=0, upgradeWaitMs=0, drainInvocations=false, signal}={}) {
+// A lifecycle change closes admission, lets running calls finish and holds new
+// calls under the plugin-upgrade lock kind, as the updater does; on a busy host
+// some call is always running, so refusing would never find a gap.
+// The drain is capped below the calls' wait, so a long call fails the change, never the calls.
+const lifecycle={drainInvocations:true,waitMs:5000,upgradeWaitMs:300000,drainMs:240000};
+export async function locked(home, fn, {allowInvocations=false, waitMs=0, upgradeWaitMs=0, drainInvocations=false, drainMs=Infinity, signal}={}) {
   const lock = path.join(home,'registry.lock');
   let handle;
   const started=Date.now();
@@ -103,6 +108,7 @@ export async function locked(home, fn, {allowInvocations=false, waitMs=0, upgrad
       }
       if(!active)break;
       if(!drainInvocations)throw Error('Plugin commands are active; retry the registry or lifecycle change after they finish');
+      if(Date.now()-started>=drainMs)throw Error('Plugin commands are still running; retry the lifecycle change after they finish');
       signal?.throwIfAborted();
       await new Promise(resolve=>setTimeout(resolve,25));
     }
@@ -618,38 +624,45 @@ export async function install(home,config,name,source,revision) {
   const p=await snapshot(source);
   if(p.manifest.id!==name) throw Error('Plugin identity mismatch: requested '+name+', source declares '+p.manifest.id);
   if(p.revision!==revision) throw Error('Source revision mismatch: expected '+revision+', current '+p.revision+'. Inspection is read-only; review its result, then use install --revision HASH or catalog-add with --source PATH --revision HASH to update the reviewed pin.');
-  return locked(home,async()=>{
+  const installed=async()=>{
     const r=await registry(home),existing=r.plugins[name];
-    if(existing) {if(existing.revision!==revision) throw Error('Different release already installed; uninstall preserves data before replacement');return {ok:true,existing:true,plugin:name};}
+    if(existing) {if(existing.revision!==revision) throw Error('Different release already installed; uninstall preserves data before replacement');return {r,existing:true};}
     for(const alias of Object.keys(p.manifest.commands)) if(r.commands[alias]) throw Error('CLI alias collision');
-    const base=path.join(home,'packages',name),target=path.join(base,revision.slice(7));await privateDir(base);
-    const stage=path.join(base,`.stage-${randomUUID()}`);await privateDir(stage);
-    try {
-      for(const [relative,file] of p.files) {
-        const dest=path.join(stage,relative);await fs.mkdir(path.dirname(dest),{recursive:true,mode:0o755});
-        // Package modes are part of the reviewed snapshot; umask/default ACLs
-        // must not make Docker COPY inputs unreadable to the runtime user.
-        for(let dir=path.dirname(dest);dir!==stage;dir=path.dirname(dir))await fs.chmod(dir,0o755);
-        await fs.writeFile(dest,file.data,{mode:file.mode,flag:'wx'});await fs.chmod(dest,file.mode);
-      }
-      // A previously interrupted install may leave a snapshot. Never silently replace it.
-      try { await fs.rename(stage,target); } catch(error) {
-        if(!['EEXIST','ENOTEMPTY'].includes(error.code)) throw error;
-        if((await snapshot(target)).revision!==revision) throw Error('Interrupted package snapshot differs; inspect before recovery');
-      }
-    } finally {await fs.rm(stage,{recursive:true,force:true});}
-    const record={revision,source:target,project:`ezp-${hash(home).slice(0,16)}-${name}`,manifest:p.manifest,deployment:p.deployment,sharedRevisions:p.sharedRevisions,compose:path.join(base,'compose.json')};
-    const secretsFile=path.join(base,'secrets.json');
-    let secrets;try{secrets=await json(secretsFile);}catch(error){if(error.code!=='ENOENT')throw error;secrets={};}
-    for(const name of p.deployment.secrets||[])if(secrets[name]===undefined)secrets[name]=randomBytes(32).toString('hex');
-    if(p.deployment.secrets?.length)await atomic(secretsFile,secrets);
-    await atomic(record.compose,await compose(config,record,secrets,home));
-    // Build/pull is explicit installation mechanics. No services start and no onboarding is executed.
-    for(const [service,s] of Object.entries(record.deployment.services)) await checked([...composeArgs(record),s.image?'pull':'build',service]);
+    return {r};
+  };
+  if((await installed()).existing)return {ok:true,existing:true,plugin:name};
+  const base=path.join(home,'packages',name),target=path.join(base,revision.slice(7));await privateDir(base);
+  const stage=path.join(base,`.stage-${randomUUID()}`);await privateDir(stage);
+  try {
+    for(const [relative,file] of p.files) {
+      const dest=path.join(stage,relative);await fs.mkdir(path.dirname(dest),{recursive:true,mode:0o755});
+      // Package modes are part of the reviewed snapshot; umask/default ACLs
+      // must not make Docker COPY inputs unreadable to the runtime user.
+      for(let dir=path.dirname(dest);dir!==stage;dir=path.dirname(dir))await fs.chmod(dir,0o755);
+      await fs.writeFile(dest,file.data,{mode:file.mode,flag:'wx'});await fs.chmod(dest,file.mode);
+    }
+    // A previously interrupted install may leave a snapshot. Never silently replace it.
+    try { await fs.rename(stage,target); } catch(error) {
+      if(!['EEXIST','ENOTEMPTY'].includes(error.code)) throw error;
+      if((await snapshot(target)).revision!==revision) throw Error('Interrupted package snapshot differs; inspect before recovery');
+    }
+  } finally {await fs.rm(stage,{recursive:true,force:true});}
+  const record={revision,source:target,project:`ezp-${hash(home).slice(0,16)}-${name}`,manifest:p.manifest,deployment:p.deployment,sharedRevisions:p.sharedRevisions,compose:path.join(base,'compose.json')};
+  const secretsFile=path.join(base,'secrets.json');
+  let secrets;try{secrets=await json(secretsFile);}catch(error){if(error.code!=='ENOENT')throw error;secrets={};}
+  for(const name of p.deployment.secrets||[])if(secrets[name]===undefined)secrets[name]=randomBytes(32).toString('hex');
+  if(p.deployment.secrets?.length)await atomic(secretsFile,secrets);
+  await atomic(record.compose,await compose(config,record,secrets,home));
+  // Build/pull is explicit installation mechanics and runs before admission
+  // closes, so running calls never wait on an image build. No services start.
+  for(const [service,s] of Object.entries(record.deployment.services)) await checked([...composeArgs(record),s.image?'pull':'build',service]);
+  return locked(home,async()=>{
+    const {r,existing}=await installed();
+    if(existing)return {ok:true,existing:true,plugin:name};
     r.plugins[name]=record;for(const alias of Object.keys(p.manifest.commands)) r.commands[alias]=name;
     await atomic(path.join(home,'registry.json'),r);
     return {ok:true,plugin:name,revision,started:false,skills:p.manifest.skills.map(s=>path.join(target,s))};
-  });
+  },lifecycle);
 }
 export async function main(args) {
   const take=flag=>{const n=args.indexOf(flag);if(n<0)return undefined;if(!args[n+1])throw Error(`Missing ${flag}`);return args.splice(n,2)[1];};
@@ -722,7 +735,7 @@ export async function main(args) {
       if(args.length||!source)throw Error('Supply a known catalog name or --source');
       if(action==='catalog-add') {
         const p=await snapshot(source);if(p.manifest.id!==name||p.revision!==revision)throw Error('Inspect and pin the exact catalog package first');
-        return locked(home,async()=>{const latest=await json(path.join(home,'config.json'));latest.catalog[name]={source:p.source,revision:p.revision};await atomic(path.join(home,'config.json'),latest);emit({ok:true,plugin:name,revision:p.revision,installed:false});});
+        return locked(home,async()=>{const latest=await json(path.join(home,'config.json'));latest.catalog[name]={source:p.source,revision:p.revision};await atomic(path.join(home,'config.json'),latest);emit({ok:true,plugin:name,revision:p.revision,installed:false});},lifecycle);
       }
       if(action==='inspect') {const p=await snapshot(source);return emit({id:p.manifest.id,source:p.source,revision:p.revision,catalogRevision:config.catalog[name]?.revision??null,catalogMatches:config.catalog[name]?.source===p.source&&config.catalog[name]?.revision===p.revision,inspection:'Read-only; does not update the catalog pin. After review, pass --revision to install or use catalog-add --source --revision.',manifest:p.manifest,exposure:commandExposure(p.manifest),deployment:p.deployment});}
       return emit(await install(home,config,name,source,revision));
@@ -753,7 +766,7 @@ export async function main(args) {
         await atomic(path.join(home,'config.json'),settings);
         await atomic(latest.compose,generated);
         return emit({ok:true,plugin:name,folders,readOnly:folders.every(folder=>folder.writable !== true),started:false});
-      });
+      },lifecycle);
     }
     if (['shared-enable','shared-disable','shared-status'].includes(action)) {
       const key = args.shift(); id(key);
@@ -772,7 +785,7 @@ export async function main(args) {
         await atomic(path.join(home, 'registry.json'), current);
         await checked([...composeArgs(latest), 'up', '-d', ...(process.env.EZ_DOCKER_COMPOSE === 'standalone' ? [] : ['--wait'])]);
         return emit({ ok: true, plugin: name, shared: key, ...result });
-      });
+      },lifecycle);
     }
     if(action==='export') {
       const artifact=args.shift(),output=take('--output'),e=record.deployment.exports?.[artifact];
@@ -805,7 +818,7 @@ export async function main(args) {
       await checked([...composeArgs(latest),...(action==='start'?['up','-d',...(process.env.EZ_DOCKER_COMPOSE === 'standalone'?[]:['--wait'])]:action==='stop'?['stop']:['down'])]);
       if(action==='uninstall') {delete current.plugins[name];for(const [alias,owner] of Object.entries(current.commands))if(owner===name)delete current.commands[alias];await atomic(path.join(home,'registry.json'),current);}
       emit({ok:true,plugin:name,action,dataPreserved:true});
-    });
+    },lifecycle);
   }
   const command=await prepareCommand(home,group,args.slice(1),{invocation:true});
   try {
