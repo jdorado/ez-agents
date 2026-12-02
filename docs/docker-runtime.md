@@ -488,8 +488,11 @@ not override private library methods or implement a replacement poller.
 The isolated executor image includes Node, jq and Python 3 (`python` and
 `python3`) for task-local JSON/text processing. Domain calculations and writes
 remain behind installed plugins. Registered command admission waits up to five
-seconds for the short registry lock; lifecycle changes still fail closed, and
-no caller removes an existing lock. Serialize calls when a plugin requires it.
+seconds for the short registry lock. A plugin lifecycle change (`install`,
+`catalog-add`, `start`, `stop`, `uninstall`, folder and shared-service changes)
+closes admission, lets running calls finish and holds new calls for up to five
+minutes, as an update does; `install` builds its image before closing admission.
+No caller removes an existing lock. Serialize calls when a plugin requires it.
 
 ## Isolated executor generations
 

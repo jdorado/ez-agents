@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.89.0
+
+- Plugin lifecycle commands (`install`, `catalog-add`, `start`, `stop`, `uninstall`, `folder-bind`, `folder-unbind`, `shared-enable`, `shared-disable`) drain running calls like an update instead of failing. Before, each refused with "Plugin commands are active" whenever any plugin call was running, so on a host with per-minute scheduled calls they never found a gap. Now the change closes admission, waits for running calls to finish and holds new calls until it is done; `install` builds or pulls its image before closing admission. A change whose running calls outlast four minutes gives up and reopens admission, so held calls never time out. An update that meets a lifecycle change waits for it instead of failing.
+
 ## 0.88.0
 
 - A plugin connection's call that cannot write the agent workspace no longer takes the workspace writer lease or refuses pending agent work. Before, every `tools.invoke` from a connected plugin (a voice listener's side coach, for example) failed with "Agent has pending or running work" whenever the agent had a turn queued or running. A call still takes the lease, unchanged, when its plugin has a writable operator folder on any service (the only way its containers can write the workspace, a shared or additional workspace or another granted root) or when it saves an `output` artifact; the workspace mount itself is always read-only.

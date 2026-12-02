@@ -231,7 +231,7 @@ test('bound launcher installs without startup; literal args and exit codes; scop
  lines=(await fs.readFile(f.log,'utf8')).trim().split('\n').map(JSON.parse);assert(lines.every(x=>x.secret===undefined));assert(lines.every(x=>!x.argv.includes('-v')));
  const mode=(await fs.stat(path.join(f.home,'registry.json'))).mode&0o777;assert.equal(mode,0o600);
 });
-test('concurrent registered commands release the registry lock before execution',async t=>{
+test('concurrent registered commands release the registry lock before execution, and a lifecycle change drains them',async t=>{
  const f=await fixture(t),p=await snapshot(f.source);await init(f.home,f.workspace);await f.call('plugins','install','sample','--source',f.source,'--revision',p.revision);
  const started=path.join(f.root,'started');
  await fs.writeFile(path.join(f.fake,'docker'),`#!${process.execPath}\nconst fs=require('fs'),a=process.argv.slice(2);if(a.includes('run')){fs.appendFileSync(${JSON.stringify(started)},JSON.stringify({name:a[a.indexOf('--name')+1]})+'\\n');setTimeout(()=>{console.log(JSON.stringify(a.slice(a.indexOf('/app/client.mjs')+1)))},800)}\n`,{mode:0o700});
@@ -241,9 +241,16 @@ test('concurrent registered commands release the registry lock before execution'
  for(let i=0;i<100&&(await fs.readFile(started,'utf8')).trim().split('\n').length<2;i++)await new Promise(resolve=>setTimeout(resolve,5));
  const names=(await fs.readFile(started,'utf8')).trim().split('\n').map(line=>JSON.parse(line).name);
  assert.equal(names.length,2);assert.equal(new Set(names).size,2);
- await assert.rejects(f.call('plugins','uninstall','sample'),/commands are active/);
- const outputs=await Promise.all([first,second]);
- assert.deepEqual(outputs.map(result=>JSON.parse(result.stdout)).sort(),[['first'],['second']]);
+ // On a busy host some call is always running: the change closes admission,
+ // waits for running calls, and a call arriving meanwhile waits for it.
+ const finished=[];const track=(label,promise)=>promise.then(result=>{finished.push(label);return result;});
+ const stop=track('stop',f.call('plugins','stop','sample'));
+ for(let i=0;i<200&&!await fs.readFile(path.join(f.home,'registry.lock'),'utf8').then(text=>JSON.parse(text).kind==='plugin-upgrade').catch(()=>false);i++)await new Promise(resolve=>setTimeout(resolve,5));
+ const third=track('third',f.call('sample','third'));
+ const outputs=await Promise.all([track('first',first),track('second',second),stop,third]);
+ assert.deepEqual(outputs.slice(0,2).map(result=>JSON.parse(result.stdout)).sort(),[['first'],['second']]);
+ assert.deepEqual(JSON.parse(outputs[3].stdout),['third']);
+ assert.deepEqual(finished.slice(2),['stop','third']);
  await f.call('plugins','uninstall','sample');
 });
 test('a plugin call silences host Compose v2 progress and warnings, and leaves the isolated Compose v1 argv alone',async t=>{

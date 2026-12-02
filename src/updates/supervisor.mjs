@@ -320,7 +320,7 @@ export async function supervise(deployment,signal,{discover=check}={}) {
         const apply=async()=>{
           try {
             const activate=async()=>{const latest=await read(path.join(jobPath(home,pending.id),'job.json'));return perform(home,latest,{stopHost,startHost,retireHost,signal,refreshPluginBroker,preserveRuns:preserve});};
-            return pending.target==='main'&&!preserve?await locked(home,activate,{drainInvocations:true,signal}):await activate();
+            return pending.target==='main'&&!preserve?await locked(home,activate,{drainInvocations:true,upgradeWaitMs:300000,signal}):await activate();
           } catch(error) {
             // A pre-switch rejection is terminal. Applying jobs keep their journal for recovery.
             const latest=await read(path.join(jobPath(home,pending.id),'job.json'));
