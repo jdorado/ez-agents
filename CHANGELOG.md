@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.90.0
+
+- A schedule can wait for the owner's foreground turn: `ezenciel-agents-schedule create|edit --defer-while-foreground`. Before, a due occurrence started next to a queued or running owner chat or application turn, so a heavy scheduled job competed with the reply the owner was waiting for. Now a deferring task's due occurrence stays due while such a turn is queued or running and starts on the first tick after it ends; nothing is skipped. Other owners' runs, scheduled, external, task and conversation-close runs do not hold it. `--no-defer-while-foreground` turns it off, edit keeps the saved choice otherwise, and a manual `trigger` never waits. Off by default.
+- `ezenciel-agents-ai new [--if-idle]` is `/new` from the command line: it starts a fresh owner Telegram conversation (files and memory kept; the old conversation gets its closing turn). The owner operator outside a turn and owner scheduled runs, including script occurrences (a daily pre-open rotation, for example), can call it; application and reply-only runs are refused. It never splits a turn: while an owner chat or application turn is queued or running it changes nothing and fails, or with `--if-idle` prints `{"rotated":false,"reason":"foreground-active",...}` and exits 0. It needs the running relay; a relay connected to an application backend refuses it.
+
 ## 0.89.0
 
 - Plugin lifecycle commands (`install`, `catalog-add`, `start`, `stop`, `uninstall`, `folder-bind`, `folder-unbind`, `shared-enable`, `shared-disable`) drain running calls like an update instead of failing. Before, each refused with "Plugin commands are active" whenever any plugin call was running, so on a host with per-minute scheduled calls they never found a gap. Now the change closes admission, waits for running calls to finish and holds new calls until it is done; `install` builds or pulls its image before closing admission. A change whose running calls outlast four minutes gives up and reopens admission, so held calls never time out. An update that meets a lifecycle change waits for it instead of failing.
