@@ -360,6 +360,10 @@ occurrences already in flight; the plugin's claim keeps them on separate work.
 Overlapping occurrences count toward `EZ_SCHEDULED_CONCURRENCY`. Shared
 provider resources still need writer coordination. This is admission to the existing native executor, not a second queue or
 workflow controller.
+`--defer-while-foreground` holds a due occurrence while an owner chat or
+application turn is queued or running. The occurrence stays due and starts on the
+first tick after that turn ends; nothing is skipped. `--no-defer-while-foreground`
+turns it off, and edit keeps the saved choice otherwise. A manual `trigger` does not wait.
 
 Production relay/host execution has no wall-clock timeout. The old
 `EZ_EXECUTOR_TIMEOUT_SECONDS` setting is ignored. Individual network/tool waits
