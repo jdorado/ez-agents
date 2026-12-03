@@ -210,3 +210,28 @@ test('deferred literal input retains owner-scoped conversation through source me
  await runs.patch(tampered.id,{status:'running'})
  await assert.rejects(exec(process.execPath,[bin,'context'],{env:{...env,EZ_RUN_ID:tampered.id}}),/outside this owner binding/)
 })
+
+test('create and edit set, keep and clear foreground deferral for agent and script tasks',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'ez-schedule-defer-'));t.after(()=>rm(dir,{recursive:true,force:true}))
+ const ledger=await serveTestLedger(dir);t.after(()=>ledger.stop())
+ const control=new ControlStore(dir,1000),workspace=join(dir,'workspace')
+ await control.requestPairing(101,101);await control.approveOwner(101)
+ await mkdir(workspace);await writeFile(join(workspace,'guard.mjs'),'')
+ await new Scripts(dir).save({id:'guard',owner:(await control.status()).owner!,workspace,entry:'guard.mjs',interpreter:'node',args:[],timeoutSeconds:60},true)
+ const env={...process.env,EZ_CONTROL_DIR:dir,EZ_RUN_ID:''}
+ const cli=async(...args:string[])=>JSON.parse((await exec(process.execPath,[bin,...args],{env})).stdout)
+ assert.match((await exec(process.execPath,[bin,'--help'])).stdout,/--defer-while-foreground \| --no-defer-while-foreground/)
+ const tasks={agent:['--model','gpt-6-astra','--text','Brief'],script:['--script','guard','--name','Guard']}
+ for(const [id,task] of Object.entries(tasks)){
+  const plain=await cli('create',id+'-plain',...task,'--every-seconds','3600')
+  assert.equal(plain.deferWhileForeground,undefined)
+  const created=await cli('create',id,...task,'--every-seconds','3600','--defer-while-foreground')
+  assert.equal(created.deferWhileForeground,true)
+  const kept=await cli('edit',id,'--expected-revision',created.revision,...task,'--every-seconds','7200')
+  assert.equal(kept.deferWhileForeground,true);assert.equal((await cli('show',id)).deferWhileForeground,true)
+  const cleared=await cli('edit',id,'--expected-revision',kept.revision,...task,'--every-seconds','7200','--no-defer-while-foreground')
+  assert.equal(cleared.deferWhileForeground,undefined)
+  await assert.rejects(exec(process.execPath,[bin,'edit',id,'--expected-revision',cleared.revision,...task,'--every-seconds','7200','--defer-while-foreground','--no-defer-while-foreground'],{env}),/Choose --defer-while-foreground or/)
+  assert.equal((await cli('list')).find((s:{id:string})=>s.id===id).deferWhileForeground,undefined)
+ }
+})

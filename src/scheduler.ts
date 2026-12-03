@@ -20,6 +20,9 @@ export type Schedule = {
   preflight?: Preflight
   // Occurrences that may be queued or running at once (2..MAX_OVERLAP); absent means one.
   overlap?: number
+  // Hold a due occurrence while the owner's foreground turn is queued or running; it
+  // stays due and dispatches on the first tick after that turn ends. Absent means never wait.
+  deferWhileForeground?: boolean
   version: 1; id: string; revision: string; name: string; text: string; trigger: Trigger; enabled: boolean
   owner: Owner
   // Exactly one execution type: an agent turn (execution) or a registered script.
@@ -62,6 +65,9 @@ export const occurrenceOf = (s: Schedule, r: RunRecord): boolean =>
 export const holdsSchedule = (s: Schedule, r: RunRecord): boolean =>
   occurrenceOf(s, r) && Boolean(r.interrupted || (s.when === 'unreviewed-failures' && r.status === 'failed'))
 const inFlight = (r: RunRecord) => r.status === 'queued' || r.status === 'running'
+// The owner's queued or running foreground turns (chat or application), as running-work reports them.
+export const foregroundInFlight = (owner: Owner, runs: RunRecord[]): RunRecord[] =>
+  runs.filter(r => inFlight(r) && ownsRun(owner, r) && !r.scheduled && !r.external && !r.taskId && !r.sessionClose)
 const atomic = async (file: string, value: unknown, exclusive = false) => {
   const tmp = `${file}.${randomUUID()}.tmp`
   try {
@@ -107,7 +113,7 @@ export class Scheduler {
     const s = JSON.parse(await readFile(join(this.dir,assertId(id)+'.json'),'utf8')) as Schedule
     if (s.version !== 1 || s.id !== id || !validScheduledOrigin({id:s.id,revision:s.revision,dueAt:new Date().toISOString(),pairedAt:s.owner?.pairedAt,originRunId:s.originRunId}) ||
       (s.when !== undefined && s.when !== 'unreviewed-failures') || (s.preflight !== undefined && !validPreflight(s.preflight)) || typeof s.enabled !== 'boolean' || !s.name || typeof s.text !== 'string' ||
-      !validContinuing(s.continuingRunIds) || !validOverlap(s.overlap) ||
+      !validContinuing(s.continuingRunIds) || !validOverlap(s.overlap) || (s.deferWhileForeground !== undefined && typeof s.deferWhileForeground !== 'boolean') ||
       !validOwner(s.owner) || !validExecution(s) ||
       (s.delivery !== undefined && !validApplicationOrigin({...s.delivery, requestId: s.id})))
       throw new Error('Invalid schedule record')
@@ -172,6 +178,7 @@ export class Scheduler {
     if(input.preflight !== undefined && !validPreflight(input.preflight)) throw Error('Invalid schedule preflight')
     if (!validContinuing(input.continuingRunIds)) throw new Error('Invalid continuing occurrences')
     if (!validOverlap(input.overlap)) throw new Error(`Overlap must be an integer from 2 to ${MAX_OVERLAP}; omit it for one at a time`)
+    if (input.deferWhileForeground !== undefined && typeof input.deferWhileForeground !== 'boolean') throw new Error('deferWhileForeground must be a boolean')
     let s: Schedule
     if (input.script) {
       if (input.execution !== undefined || !input.name) throw new Error('Script schedules need a name and no AI selection')
@@ -361,9 +368,11 @@ export class Scheduler {
         if (!s.script) assertScheduledModel(s.execution!.preset.model)
         // Up to `overlap` occurrences at a time (default one). A failed reviewer stops this
         // revision just like interrupted work: retain its receipt until an explicit schedule edit.
-        const own = (await runs.list()).filter(r => r.scheduled?.id === s.id)
+        const all = await runs.list(), own = all.filter(r => r.scheduled?.id === s.id)
         const active = own.filter(inFlight).length
         if (active >= (s.overlap ?? 1) || own.some(r => holdsSchedule(s, r))) continue
+        // Waiting leaves the cursor untouched, so the occurrence is still due on the next tick.
+        if (s.deferWhileForeground && foregroundInFlight(owner, all).length) continue
         const future = nextOccurrence(s.trigger,now)
         if (s.when === 'unreviewed-failures' && !(await runs.list()).some(r => needsFailureReview(r) && ownsRun(owner, r) && (!r.scheduled || r.scheduled.pairedAt === owner.pairedAt))) {
           await atomic(cursor,{next:future}); continue

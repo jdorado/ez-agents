@@ -40,7 +40,7 @@ async function main() {
     cli:{type:'string'}, model:{type:'string'}, effort:{type:'string'}, fallback:{type:'string',multiple:true}, 'clear-fallbacks':{type:'boolean'},
     'expected-revision':{type:'string'}, stage:{type:'boolean'},
     json:{type:'boolean'}, all:{type:'boolean'}, limit:{type:'string'}, offset:{type:'string'}, expected:{type:'string'}, key:{type:'string'}, when:{type:'string'}, status:{type:'string'}, diagnosis:{type:'string'}, recovery:{type:'string'}, outcome:{type:'string'}, 'failed-at':{type:'string'},
-    'preflight-file':{type:'string'},overlap:{type:'string'},'clear-preflight':{type:'boolean'},name:{type:'string'}, text:{type:'string'}, 'text-file':{type:'string'}, at:{type:'string'}, now:{type:'boolean'},
+    'preflight-file':{type:'string'},overlap:{type:'string'},'defer-while-foreground':{type:'boolean'},'no-defer-while-foreground':{type:'boolean'},'clear-preflight':{type:'boolean'},name:{type:'string'}, text:{type:'string'}, 'text-file':{type:'string'}, at:{type:'string'}, now:{type:'boolean'},
     cron:{type:'string'}, timezone:{type:'string'}, 'every-seconds':{type:'string'}, start:{type:'string'}, until:{type:'string'}, help:{type:'boolean'},
   }})
   if(v.help){console.log(`ezenciel-agents-schedule list | runs | show ID | pause ID | resume ID | remove ID | cancel RUN_ID
@@ -55,7 +55,7 @@ async function main() {
     --now | --at ISO_WITH_OFFSET | --every-seconds N | --cron 'MIN HOUR DAY MONTH WEEKDAY' --timezone IANA
     [--cli EXECUTOR] [--model MODEL] [--effort <native-effort>]
     [--fallback cli=EXECUTOR,model=MODEL[,effort=EFFORT][,provider=ID] ... | --clear-fallbacks]
-    [--preflight-file FILE | --clear-preflight] [--overlap N]
+    [--preflight-file FILE | --clear-preflight] [--overlap N] [--defer-while-foreground | --no-defer-while-foreground]
     [--start ISO_WITH_OFFSET] [--until ISO_WITH_OFFSET] [--when unreviewed-failures]
   script list | show SCRIPT_ID | remove SCRIPT_ID
   script register|update SCRIPT_ID (--file WORKSPACE_PATH --interpreter COMMAND | --plugin PLUGIN) [--arg=VALUE ...] [--timeout-seconds N]
@@ -103,6 +103,9 @@ A recurring task runs one occurrence at a time. --overlap N (2..20) lets up to N
 outlast its interval still starts on every due tick; with a preflight, another starts only while its count exceeds
 the occurrences already running. --overlap 1 returns to one at a time; edit keeps the saved overlap otherwise.
 An overlapping task is usually busy, so edit it with --stage. --overlap applies to recurring triggers only.
+--defer-while-foreground holds a due occurrence while an owner chat or application turn is queued or running; it stays
+due and starts on the first tick after that turn ends, so nothing is skipped. Manual trigger does not wait.
+--no-defer-while-foreground turns it off; edit keeps the saved choice otherwise.
 Pause/remove affect future work; cancel stops a particular run.
 Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/weekday OR semantics.`);return}
   const config=loadControlConfig()
@@ -245,13 +248,16 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
     const overlapValue = v.overlap === undefined ? previousSchedule?.overlap : Number(v.overlap)
     if (overlapValue !== undefined && (!Number.isSafeInteger(overlapValue) || overlapValue < 1 || overlapValue > 20)) throw new Error('--overlap must be an integer from 1 to 20')
     const overlap = overlapValue && overlapValue > 1 ? overlapValue : undefined
+    if (v['defer-while-foreground'] && v['no-defer-while-foreground']) throw new Error('Choose --defer-while-foreground or --no-defer-while-foreground')
+    const deferWhileForeground = v['no-defer-while-foreground'] ? undefined
+      : v['defer-while-foreground'] || previousSchedule?.deferWhileForeground ? true : undefined
     if (overlap && (v.now || v.at)) throw new Error('--overlap applies to recurring tasks (--every-seconds or --cron)')
     const preflight = v['clear-preflight'] ? undefined : v['preflight-file'] ? JSON.parse(await readFile(v['preflight-file'],'utf8')) : previousSchedule?.preflight
     const origin = caller?.application ?? caller?.delivery
     const delivery = previousSchedule ? previousSchedule.delivery : (origin ? {bindingId:origin.bindingId,scope:origin.scope} : undefined)
     if (!delivery && !owner.telegramChatId) throw new Error('Create the schedule from an authenticated channel turn to bind its reply destination')
     if (v.script) {
-      result=await show(await write({id:id || 's_'+randomUUID(),name:v.name || v.script,preflight,overlap,
+      result=await show(await write({id:id || 's_'+randomUUID(),name:v.name || v.script,preflight,overlap,deferWhileForeground,
         originRunId:previousSchedule?.originRunId ?? caller?.scheduled?.originRunId ?? caller?.id,delivery,text:'',when:v.when as 'unreviewed-failures' | undefined,trigger,enabled:true,owner,
         script:{id:v.script,args:v.arg ?? []}}))
       console.log(JSON.stringify(result,null,2));return
@@ -266,7 +272,7 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
     if (!isPreset(preset)) throw new Error('Invalid task AI selection')
     const fallbacks = v['clear-fallbacks'] ? undefined : v.fallback ? v.fallback.map(fallbackSetup) : previousFallbacks
     result=await show(await write({id:id || 's_'+randomUUID(),name:v.name || 'Task',
-      preflight,overlap,
+      preflight,overlap,deferWhileForeground,
       originRunId:previousSchedule?.originRunId ?? caller?.scheduled?.originRunId ?? caller?.id,delivery,text:v.text || await readFile(v['text-file']!,'utf8'),when:v.when as 'unreviewed-failures' | undefined,trigger,enabled:true,owner,
       execution:{sessionId:saved?.sessionId || randomUUID(),preset,...(fallbacks?.length ? {fallbacks} : {})}}))
   }else{
