@@ -10,7 +10,7 @@ import { ApprovalStore } from './approval.js'
 import { deliveredMessages } from './message-history.js'
 import { readOnlyOwner, requireOwnerExecution } from './execution-authority.js'
 import { telegramOwner } from './control-state.js'
-import { Scheduler } from './scheduler.js'
+import { Scheduler, foregroundInFlight } from './scheduler.js'
 import {Tasks} from './tasks.js'
 import { runEvidence, type EvidenceOptions } from './run-evidence.js'
 import { runningWork } from './running-work.js'
@@ -37,6 +37,7 @@ export type DeliverySocketOp =
   | { op: 'schedulePreflight'; payload?: Record<string, unknown> }
   | { op: 'triggerSchedule'; payload: { scheduleId: string; revision: string; key: string; callerRunId?: string } }
   | { op: 'retryScheduleQuota'; payload: { runId?: string; callerRunId?: string } }
+  | { op: 'newConversation'; payload?: { callerRunId?: string } }
   | { op: 'enqueue'; payload: Record<string, unknown> }
   | { op: 'adminFault'; payload: { runId: string; receipt: string } }
   | { op: 'wait'; payload: { id: string; timeoutMs?: number } }
@@ -216,6 +217,8 @@ export type LedgerHooks = {
   // Live relay surface for the status op (polling, transport, version).
   // Operator-configured admin destination; absent when none is configured.
   adminFault?: (fault: AdminFault, runId: string) => Promise<unknown>
+  // The relay's /new: replace the owner chat conversation and queue the old one's close turn.
+  newConversation?: () => Promise<{ sessionId: string; previousSessionId: string | null }>
   status: () => Promise<{ polling: boolean; applicationOnly: boolean; telegramConfigured: boolean; version: string }> | { polling: boolean; applicationOnly: boolean; telegramConfigured: boolean; version: string }
 }
 
@@ -275,6 +278,22 @@ export const createLedgerHandler = (controlDir: string, hooks: LedgerHooks): Del
         const result = await new Scheduler(controlDir).retryQuota(owner, runs, runId)
         hooks.wake()
         return result
+      }
+      // Never splits a turn: while an owner foreground turn is queued or running, nothing changes.
+      case 'newConversation': {
+        const { callerRunId } = op.payload ?? {}
+        const owner = await readOnlyOwner(controlDir)
+        if (!owner) throw new Error('Pair an owner before starting a new conversation')
+        if (callerRunId !== undefined) {
+          if (!nonEmptyString(callerRunId)) throw new Error('Run ID is invalid')
+          const caller = await requireOwnerExecution(controlDir, callerRunId)
+          if (caller.replyOnly || caller.application || caller.delivery || (caller.scheduled && caller.scheduled.pairedAt !== owner.pairedAt))
+            throw new Error('A new owner conversation requires the owner operator or an owner Telegram run')
+        }
+        if (!hooks.newConversation) throw new Error('This relay does not manage the owner conversation')
+        const active = foregroundInFlight(owner, await runs.list()).map(run => run.id)
+        if (active.length) return { rotated: false, reason: 'foreground-active', runIds: active }
+        return { rotated: true, ...await hooks.newConversation() }
       }
       case 'enqueue': {
         const envelope = (op.payload ?? {}) as Record<string, unknown>

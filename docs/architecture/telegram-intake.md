@@ -19,6 +19,7 @@ The polling handler does not wait for media processing or execution. Native cont
 - `/stop` requests termination of active execution only. It neither clears the queue nor promises a successful same-session resume in the CLI.
 - Existing running records are not blindly replayed. Unknown execution/delivery outcomes require local inspection; this is not an exactly-once guarantee for external side effects.
 - `/new` preserves files and queued work. It is not a cancellation command.
+- `ezenciel-agents-ai new [--if-idle]` is `/new` for the owner operator and owner chat or scheduled runs, including script occurrences. It changes nothing while an owner foreground turn is queued or running: it fails, or with `--if-idle` reports `{"rotated":false,"reason":"foreground-active"}` and exits 0. Application and reply-only runs cannot use it.
 - Approval decisions are replay-idempotent only for the same authenticated Telegram update. Another click cannot replay consent. Buttons record consent; they do not constrain a full-access executor's tools.
 - A broken intake journal fails closed, preserving the file. Polling must not acknowledge work it could not persist. Repair it locally before restarting.
 

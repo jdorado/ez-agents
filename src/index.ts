@@ -101,6 +101,14 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
       if (run) void startJob(run).catch((error) => console.error('Conversation close failed to start', safeError(error)))
     } catch (error) { console.error('Conversation close failed to queue', safeError(error)) }
   }
+  // /new, the menu button and ezenciel-agents-ai new: a fresh owner chat conversation.
+  const newConversation = async (): Promise<{ sessionId: string; previousSessionId: string | null }> => {
+    await control.aiState(aiMenu.initial)
+    const previous = await control.getActiveSession()
+    const next = await control.resetSession()
+    await closeSession(previous)
+    return { sessionId: next.sessionId, previousSessionId: previous?.sessionId ?? null }
+  }
 
   let activeTypingTimer: ReturnType<typeof setInterval> | null = null
   let activeBackend = false
@@ -953,6 +961,8 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
   const ledgerHandler = createLedgerHandler(config.controlDir, {
     wake: () => { void drainOutbox() },
     ...(config.admin ? { adminFault: (fault: AdminFault, runId: string) => reportAdminFault(config.admin!, fault, runId) } : {}),
+    // A connected application manages conversations; there is no owner chat to replace.
+    ...(config.channelBackendUrl ? {} : { newConversation }),
     status: () => ({
       polling: Boolean(bot?.isRunning()),
       applicationOnly: !telegramEnabled,
@@ -962,7 +972,8 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
   })
   // Read idle status only after admissions already inside startJob finish.
   // The updater closes admission before asking for this barrier.
-  const handleDeliveryOp: typeof ledgerHandler = op => ['status', 'retryScheduleQuota'].includes(op.op)
+  // newConversation checks for foreground work and replaces the conversation before another turn starts.
+  const handleDeliveryOp: typeof ledgerHandler = op => ['status', 'retryScheduleQuota', 'newConversation'].includes(op.op)
     ? withStartLock(() => ledgerHandler(op)).then(result => {
       if (op.op === 'retryScheduleQuota') void drainSources().catch(console.error)
       return result
@@ -1217,10 +1228,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
     }
 
     if (text === '/new') {
-      await control.aiState(aiMenu.initial)
-      const previous = await control.getActiveSession()
-      const next = await control.resetSession()
-      await closeSession(previous)
+      const next = await newConversation()
       await ctx.reply(
         `🔄 Started fresh conversation session (<code>${next.sessionId.slice(0, 8)}</code>). Agent files and memory preserved.`,
         { parse_mode: 'HTML' },
@@ -1412,10 +1420,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
         if (id) scheduleIntake()
         await ctx.reply(id ? `Incoming batch ${id} queued for retry.` : 'No failed incoming batch to retry.')
       } else if (action === 'new') {
-        await control.aiState(aiMenu.initial)
-        const previous = await control.getActiveSession()
-        const next = await control.resetSession()
-        await closeSession(previous)
+        const next = await newConversation()
         await ctx.answerCallbackQuery({ text: 'New session started' })
         await ctx.reply(
           `🔄 Started fresh conversation session (<code>${next.sessionId.slice(0, 8)}</code>).`,
