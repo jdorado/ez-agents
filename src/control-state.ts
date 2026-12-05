@@ -936,7 +936,14 @@ export class ControlStore {
         else delete item.authProfile
       }
       choices.forEach(rename)
-      for (const session of conversations) { rename(session); rename(session.preset); session.linked?.forEach(rename) }
+      for (const session of conversations) {
+        rename(session); rename(session.preset); session.linked?.forEach(rename)
+        // A removed login's link can become the conversation's own engine or
+        // repeat another link; Claude resumes the conversation's own session first.
+        const linked = session.linked?.filter((item, index, all) => !sameEngine(item, session) && !all.slice(0, index).some(other => sameEngine(other, item)))
+        if (linked?.length) session.linked = linked
+        else delete session.linked
+      }
       for (const scope of Object.keys(state.setupHealth ?? {})) {
         const at = scope.indexOf('@')
         if (at < 0 || scope.slice(at + 1) !== from) continue

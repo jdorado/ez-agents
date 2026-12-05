@@ -719,7 +719,12 @@ test('profile rename keeps a login and its weekly reset under a clearer name; re
   await assert.rejects(run('rename','sofi','dani'),/already exists/)
   await assert.rejects(run('rename','missing','other'),/No auth profile missing/)
   await assert.rejects(run('rename','sofi','../escape'),/Invalid auth profile name/)
+  // A conversation on the default Claude home that also linked this login (production shape).
+  const statePath=join(dir,'control-state.json'),state=JSON.parse(await readFile(statePath,'utf8'))
+  state.sessions=[{sessionId:'00000000-0000-4000-8000-000000000001',hasStarted:true,cli:'claude',linked:[{cli:'claude',authProfile:'sofi',sessionId:'00000000-0000-4000-8000-000000000002',hasStarted:true}]}]
+  await writeFile(statePath,JSON.stringify(state))
   assert.deepEqual(JSON.parse((await run('remove','sofi')).stdout),{removed:'sofi'})
+  assert.equal((await control.status()).sessions?.[0].linked,undefined,'the redundant link is dropped and state stays readable')
   await assert.rejects(stat(join(dir,'cli','profiles','sofi')),/ENOENT/)
   assert.equal(await readFile(join(cliHome(dir,'claude'),'projects','work','session.jsonl'),'utf8'),'transcript','the conversation still resumes from the default home')
   assert.equal((await control.scheduledSetupHealth(owner))['claude@sofi'],undefined)
