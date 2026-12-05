@@ -3,8 +3,8 @@ import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypt
 import { mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { isPreset, persistedPreset, presetProvider, resolveFallbacks, sameChoice, sameEngine, type AiPreset, type ExecutionChoice, type ModelChoice } from './ai.js'
-import { AUTH_PROFILE_CLIS, isAuthProfile } from './auth-profile.js'
-import { quotaScope, quotaBlockedUntil, quotaCategory, usesAccountPool, validSetupHealth, type AccountCursor, type SetupAttempt, type SetupHealth } from './setup-fallback.js'
+import { isAuthProfile } from './auth-profile.js'
+import { quotaScope, quotaBlockedUntil, quotaCategory, validSetupHealth, type SetupAttempt, type SetupHealth } from './setup-fallback.js'
 
 export type Owner = {
   id?: string
@@ -94,7 +94,6 @@ type ControlState = {
   ai?: { presets: AiPreset[]; defaultId: string; selectedId: string; recentIds?: string[]; fallbacks?: AiPreset[] }
   sessions?: SessionState[]
   setupHealth?: SetupHealth
-  accountCursor?: AccountCursor
   // Owner opt-in for per-attempt run telemetry; absent means off.
   runTelemetry?: true
 }
@@ -164,10 +163,6 @@ const isState = (value: unknown): value is ControlState => {
     Array.isArray(candidate.pending) &&
     candidate.pending.every(pairing) &&
     (candidate.owner === null || validOwner(candidate.owner)) &&
-    (candidate.accountCursor === undefined || (candidate.accountCursor && typeof candidate.accountCursor === 'object' &&
-      !Array.isArray(candidate.accountCursor) && Object.entries(candidate.accountCursor).every(([cli, scope]) =>
-        AUTH_PROFILE_CLIS.includes(cli) && typeof scope === 'string' &&
-        (scope === cli || (scope.startsWith(cli + '@') && isAuthProfile(scope.slice(cli.length + 1))))))) &&
     (candidate.setupHealth === undefined || validSetupHealth(candidate.setupHealth)) &&
     (candidate.ai === undefined || (Array.isArray(candidate.ai.presets) &&
       candidate.ai.presets.every(isPreset) &&
@@ -498,7 +493,6 @@ export class ControlStore {
       state.ai = undefined
       state.sessions = undefined
       state.setupHealth = undefined
-      state.accountCursor = undefined
       await this.writeState(state)
       return hadOwner
     })
@@ -519,18 +513,6 @@ export class ControlStore {
     })
   }
 
-  async recordAccountSelection(owner: Owner, preset: AiPreset): Promise<void> {
-    if (!usesAccountPool(preset)) return
-    await this.withLock(async () => {
-      const state = await this.readState()
-      if (!sameOwner(owner, state.owner)) throw new Error('Scheduled setup authority revoked')
-      const scope = quotaScope(preset)
-      if (state.accountCursor?.[preset.cli] === scope) return
-      ;(state.accountCursor ??= {})[preset.cli] = scope
-      await this.writeState(state)
-    })
-  }
-
   // Native account outcomes belong to existing owner control state. They do not
   // change chat defaults or task definitions. Unknown resets use bounded checks.
   async recordSetupOutcome(owner: Owner, attempt: SetupAttempt): Promise<void> {
@@ -541,6 +523,8 @@ export class ControlStore {
       if (!sameOwner(owner, state.owner)) throw new Error('Scheduled setup authority revoked')
       state.setupHealth ??= {}
       const scope = quotaScope(attempt.preset), health = state.setupHealth[scope] ??= {}, now = this.clock()
+      const weekly = Date.parse(attempt.weekResetAt ?? '')
+      if (Number.isFinite(weekly)) health.weekResetAt = new Date(weekly).toISOString()
       if (attempt.outcome === 'completed') {
         health.lastSuccessAt = new Date(now).toISOString()
         // An older concurrent run's success cannot erase a future quota reset.
@@ -926,6 +910,46 @@ export class ControlStore {
       if (!state.ai) throw new Error('AI settings not initialized')
       if (chain) state.ai.fallbacks = chain.map(persistedPreset)
       else delete state.ai.fallbacks
+      await this.writeState(state)
+    })
+  }
+
+  // Owner renames (to) or removes (no to) a provisioned login home. Everything
+  // in control state that names it changes under the same lock as the home.
+  // Claude conversations span logins, so only Codex sessions and saved choices
+  // pin a login that is being removed.
+  async changeAuthProfile(from: string, to: string | undefined, move: () => Promise<void>): Promise<void> {
+    if (!isAuthProfile(from) || (to !== undefined && !isAuthProfile(to))) throw new Error('Invalid auth profile name')
+    await this.withLock(async () => {
+      const state = await this.readState()
+      const choices = [...state.ai?.presets ?? [], ...state.ai?.fallbacks ?? []]
+      const conversations = [state.activeSession, ...state.sessions ?? []].filter(session => session != null)
+      if (to === undefined) {
+        if (choices.some(choice => choice.authProfile === from)) throw new Error(`A saved AI choice uses ${from}; select another login first`)
+        if (conversations.some(session => [session, ...session.linked ?? []].some(item => item.cli !== 'claude' && item.authProfile === from)))
+          throw new Error(`A conversation resumes on ${from}; it is not a Claude login`)
+      }
+      await move()
+      const rename = (item: { authProfile?: string } | undefined) => {
+        if (item?.authProfile !== from) return
+        if (to) item.authProfile = to
+        else delete item.authProfile
+      }
+      choices.forEach(rename)
+      for (const session of conversations) {
+        rename(session); rename(session.preset); session.linked?.forEach(rename)
+        // A removed login's link can become the conversation's own engine or
+        // repeat another link; Claude resumes the conversation's own session first.
+        const linked = session.linked?.filter((item, index, all) => !sameEngine(item, session) && !all.slice(0, index).some(other => sameEngine(other, item)))
+        if (linked?.length) session.linked = linked
+        else delete session.linked
+      }
+      for (const scope of Object.keys(state.setupHealth ?? {})) {
+        const at = scope.indexOf('@')
+        if (at < 0 || scope.slice(at + 1) !== from) continue
+        if (to) state.setupHealth![`${scope.slice(0, at)}@${to}`] = state.setupHealth![scope]
+        delete state.setupHealth![scope]
+      }
       await this.writeState(state)
     })
   }

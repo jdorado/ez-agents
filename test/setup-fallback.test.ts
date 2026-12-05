@@ -35,6 +35,11 @@ test('startup observer advances only on typed rejection before any work',()=>{
   // Ez transport summaries (Codex native session, host-forwarded Claude) and session metadata.
   assert.deepEqual(observe({type:'thread.started',thread_id:'t'},startupLine({workBegan:false,rejection:{category:'cli-unavailable'}})),{workBegan:false,rejection:{category:'cli-unavailable'}})
   assert.equal(observe(startupLine({workBegan:true}),startupLine({workBegan:false,rejection:{category:'quota'}})).workBegan,true)
+  // The weekly reset is read from every rate-limit event and survives the host summary.
+  const weekly=observe({type:'rate_limit_event',rate_limit_info:{status:'allowed',rateLimitType:'five_hour',resetsAt:1791460800,unifiedWindows:{seven_day:{resetsAt:1791900000}}}},{type:'assistant',message:{content:[]}})
+  assert.equal(weekly.weekResetAt,'2026-10-13T14:00:00.000Z')
+  assert.equal(observe(startupLine(weekly)).weekResetAt,'2026-10-13T14:00:00.000Z')
+  assert.equal(observe({type:'rate_limit_event',rate_limit_info:{status:'allowed',rateLimitType:'five_hour',resetsAt:1791460800}}).weekResetAt,undefined)
 })
 
 // Claude 2.1.286 stream for a session limit reached mid-run (production transcript shape).
@@ -143,16 +148,20 @@ const registerAccount = async (dir: string, cli: string, profile?: string, signe
   if (signedIn) await writeFile(join(home, cli === 'codex' ? 'auth.json' : '.credentials.json'), '{}')
 }
 
-test('scheduled setups expand each client pool in rotation, preserving the model chain',async t=>{
+test('scheduled setups start each client pool at the soonest weekly reset, preserving the model chain',async t=>{
   const dir = await mkdtemp(join(tmpdir(), 'ez-account-pool-'))
   t.after(() => rm(dir, { recursive: true, force: true }))
   await Promise.all([registerAccount(dir,'claude'), registerAccount(dir,'claude','claude2'), registerAccount(dir,'claude','claude3'),
     registerAccount(dir,'claude','signed-out',false), registerAccount(dir,'codex','codex1'), registerAccount(dir,'codex','codex2')])
   const a={...claudeA,effort:'xhigh'},b={...a,id:'b',authProfile:'claude2'},c={...a,id:'c',authProfile:'claude3'}
   const execution={sessionId:'00000000-0000-4000-8000-000000000000',preset:a,fallbacks:[b,c,codexA]}
-  const candidates=await setupCandidates(dir,execution,{claude:'claude@claude2',codex:'codex@codex1'})
+  const at=Date.parse('2026-01-01T00:00:00.000Z'),day=86_400_000,iso=(ms:number)=>new Date(ms).toISOString()
+  // claude3 resets in 1 day; the default login's reset 8 days ago recurs in 6; claude2 never reported one.
+  const health={'claude@claude3':{weekResetAt:iso(at+day)},claude:{weekResetAt:iso(at-8*day)},'codex@codex2':{weekResetAt:iso(at+2*day)}}
+  const candidates=await setupCandidates(dir,execution,health,at)
   assert.deepEqual(candidates.map(p=>[p.model,quotaScope(p)]),
     [['opus','claude@claude3'],['opus','claude'],['opus','claude@claude2'],['gpt-6-sol','codex@codex2'],['gpt-6-sol','codex@codex1']])
+  assert.deepEqual((await setupCandidates(dir,execution)).map(quotaScope),['claude','claude@claude2','claude@claude3','codex@codex1','codex@codex2'],'unknown resets keep registration order')
     const now=Date.parse('2026-01-01T01:00:00.000Z'), resetAt='2026-01-01T02:00:00.000Z'
   const cooling={claude:{resetAt},'claude@claude2':{resetAt}}
   const next=nextSetup([a,b,c],[],cooling,now)
@@ -327,11 +336,11 @@ test('revoked-login metadata followed by a quota rejection does not mark work as
   assert.equal(observe({...retry,error_status:null},quota).workBegan,true)
 })
 
-test('unavailable login advances to a saved account and the next occurrence uses the unchanged chain',async()=>{
+test('unavailable login advances to a saved account and the next occurrence starts on the login with a known weekly reset',async()=>{
   const profiles=['claude2','claude3','claude4']
   const fallbacks=[claudeB,...profiles.map((authProfile,i)=>({...claudeA,id:`profile-${i}`,authProfile,effort:'high'}))]
-  const f=await fixture('login-recovery',[{lines:[revoked,retry],code:1},{lines:[work],code:0},
-    {lines:[{type:'assistant',error:'authentication_failed'}],code:1},{lines:[work],code:0}],fallbacks,{...claudeA,effort:'high'})
+  const weekly={type:'rate_limit_event',rate_limit_info:{status:'allowed',unifiedWindows:{seven_day:{resetsAt:Math.floor(Date.now()/1000)+86_400}}}}
+  const f=await fixture('login-recovery',[{lines:[revoked,retry],code:1},{lines:[weekly,work],code:0},{lines:[work],code:0}],fallbacks,{...claudeA,effort:'high'})
   try{
     const first=await f.done()
     assert.equal(first.status,'completed')
@@ -345,8 +354,8 @@ test('unavailable login advances to a saved account and the next occurrence uses
     assert.equal((await f.runs.get(second.id))!.status,'completed')
     assert.notEqual(first.id,second.id)
     assert.deepEqual(f.launches.map(l=>[l.authProfile,l.model,l.effort]),[
-      [undefined,'opus','high'],['claude2','opus','high'],['claude3','opus','high'],['claude4','opus','high']])
-    assert.equal(new Set(f.launches.map(l=>l.sessionId)).size,4)
+      [undefined,'opus','high'],['claude2','opus','high'],['claude2','opus','high']])
+    assert.equal(new Set(f.launches.map(l=>l.sessionId)).size,3)
   }finally{await f.close()}
 })
 
@@ -401,30 +410,35 @@ test('the five-setup chain (four Claude logins, then Codex) recovers on its fift
   }finally{await f.close()}
 })
 
-test('later tasks rotate past the previous account and skip accounts in cooldown',async()=>{
+test('later tasks start on the login whose weekly window resets soonest and skip accounts in cooldown',async()=>{
   const primary={...claudeA,effort:'xhigh'},profiles=['claude2','claude3'].map((authProfile,i)=>({...primary,id:`fallback-${i}`,authProfile}))
   const resetAt=new Date(Date.now()+3600_000).toISOString(),limit={type:'ez.startup',workBegan:false,rejection:{category:'quota',resetAt}}
-  const f=await fixture('sticky-login',[{lines:[limit],code:1},{lines:[work],code:0},{lines:[work],code:0},{lines:[work],code:0}],profiles,primary)
+  const laterS=Math.floor(Date.now()/1000)+3*86_400,later=new Date(laterS*1000).toISOString(),sooner=new Date(Date.now()+86_400_000).toISOString()
+  // Claude reports both windows on every run (2.1.3xx stream shape).
+  const weekly={type:'rate_limit_event',rate_limit_info:{status:'allowed',rateLimitType:'five_hour',unifiedWindows:{five_hour:{utilization:0},seven_day:{utilization:0.04,resetsAt:laterS}}}}
+  const f=await fixture('sticky-login',[{lines:[limit],code:1},{lines:[weekly,work],code:0},{lines:[weekly,work],code:0},{lines:[work],code:0}],profiles,primary)
   try{
     await f.done()
     const control=new ControlStore(f.dir,1000),owner=(await control.status()).owner!
     assert.equal((await control.scheduledSetupHealth(owner)).claude.resetAt,resetAt)
+    assert.equal((await control.scheduledSetupHealth(owner))['claude@claude2'].weekResetAt,later,'a run records its login weekly reset')
     for(const id of ['second','third']){
+      // claude3 reports an earlier weekly reset before the third task.
+      if(id==='third')await control.recordSetupOutcome(owner,{preset:profiles[1],quotaScope:'claude@claude3',outcome:'completed',weekResetAt:sooner})
       const saved=await f.scheduler.save({id,name:id,text:'Another saved task',owner,execution:{sessionId:'00000000-0000-4000-8000-000000000000',preset:primary,fallbacks:profiles},enabled:true,trigger:{at:'2027-01-01T00:00:00Z'}},true)
       const run=await f.scheduler.trigger(id,saved.revision,id,owner,f.runs)
       await f.relay.drainSources()
       await until(async()=>(await f.runs.get(run.id))?.status==='completed')
     }
-    assert.deepEqual(f.launches.map(l=>l.authProfile),[undefined,'claude2','claude3','claude2'])
+    assert.deepEqual(f.launches.map(l=>l.authProfile),[undefined,'claude2','claude2','claude3'])
     assert.ok(f.launches.every(l=>l.model==='opus'&&l.effort==='xhigh'))
     const persisted=await new ControlStore(f.dir,1000).scheduledSetupHealth(owner)
     assert.equal(persisted.claude.resetAt,resetAt)
     assert.ok(persisted['claude@claude3'].lastSuccessAt)
-    assert.equal((await new ControlStore(f.dir,1000).status()).accountCursor?.claude,'claude@claude2')
   }finally{await f.close()}
 })
 
-test('a Codex-only task picks up a newly registered Codex account on the next occurrence', async () => {
+test('a Codex-only task with no reported weekly reset keeps its first account and pools a newly registered one', async () => {
   const f = await fixture('codex-pool', [], [], codexA, { accounts: [['codex','first'], ['claude','another-client']] })
   try {
     assert.equal((await f.done()).status, 'completed')
@@ -435,8 +449,10 @@ test('a Codex-only task picks up a newly registered Codex account on the next oc
       await f.relay.drainSources()
       await until(async () => (await f.runs.get(run.id))?.status === 'completed')
     }
+    // No weekly reset is known, so work stays on the first login until its limit.
     assert.deepEqual(f.launches.map(l => [l.cli, l.model, l.authProfile]),
-      ['first','second','first'].map(account => ['codex','gpt-6-sol',account]))
+      ['first','first','first'].map(account => ['codex','gpt-6-sol',account]))
+    assert.deepEqual((await setupCandidates(f.dir, saved!.execution!)).map(quotaScope), ['codex@first','codex@second'])
   } finally { await f.close() }
 })
 
@@ -625,7 +641,8 @@ test('Codex native session reports typed pre-work rejection and work start',asyn
     const program=`const rl=require('readline').createInterface({input:process.stdin});const send=x=>process.stdout.write(JSON.stringify(x)+'\\n');
 const event=(method,params)=>send({method,params:{threadId:'th',...params}});
 rl.on('line',line=>{const q=JSON.parse(line);if(!q.id)return;
-if(q.method==='initialize' || q.method==='account/rateLimits/read')return send({id:q.id,result:{}});
+if(q.method==='initialize')return send({id:q.id,result:{}});
+if(q.method==='account/rateLimits/read')return send({id:q.id,result:{rateLimits:{primary:{usedPercent:10,windowDurationMins:300,resetsAt:1791460800},secondary:{usedPercent:40,windowDurationMins:10080,resetsAt:1791900000}}}});
 if(q.method==='thread/start')return send({id:q.id,result:{thread:{id:'th'}}});
 if(q.method==='turn/start'){send({id:q.id,result:{turn:{id:'one'}}});event('turn/started',{turn:{id:'one'}});
  event('item/started',{item:{type:'userMessage'}});${worked ? "event('item/started',{item:{type:'agentMessage'}});" : ''}
@@ -635,7 +652,8 @@ if(q.method==='turn/start'){send({id:q.id,result:{turn:{id:'one'}}});event('turn
     const code=await runCodexSession({nativeSession:true,workspace:'/tmp',controlDir:'/tmp/control',model:'gpt-6-sol',prompt:'work'},{launch:()=>spawn(process.execPath,['-e',program],{stdio:['pipe','pipe','pipe'],detached:process.platform!=='win32'}),emit:line=>output.push(line)})
     assert.equal(code,1)
     const o=startupObserver();o.write(output.join('\n')+'\n')
-    assert.deepEqual(o.result(),{workBegan:worked,rejection:{category:'quota',resetAt:'2026-10-08T12:00:00.000Z'}})
+    // The 7-day window's reset is reported whether or not it is exhausted.
+    assert.deepEqual(o.result(),{workBegan:worked,rejection:{category:'quota',resetAt:'2026-10-08T12:00:00.000Z'},weekResetAt:'2026-10-13T14:00:00.000Z'})
   }
 })
 
@@ -682,6 +700,36 @@ test('account registration appends distinct homes and schedule CLI accepts model
   await assert.rejects(exec(process.execPath,[...base,'--fallback','cli=codex,model=gpt-6-sol,auth-profile=work'],{env}),/Fallback uses cli=EXECUTOR/)
 })
 
+test('profile rename keeps a login and its weekly reset under a clearer name; remove keeps its Claude transcripts',async t=>{
+  const {execFile}=await import('node:child_process'),{promisify}=await import('node:util'),{fileURLToPath}=await import('node:url'),{readFile,stat}=await import('node:fs/promises')
+  const exec=promisify(execFile),ai=fileURLToPath(new URL('../bin/ezenciel-agents-ai.mjs',import.meta.url))
+  const dir=await mkdtemp(join(tmpdir(),'ez-profile-rename-'));t.after(()=>rm(dir,{recursive:true,force:true}))
+  const control=new ControlStore(dir,1000);await control.requestPairing(101,101);const owner=await control.approveOwner(101)
+  const env={...process.env,EZ_CONTROL_DIR:dir,EZ_RUN_ID:''},run=(...args:string[])=>exec(process.execPath,[ai,'profile',...args],{env})
+  await Promise.all([registerAccount(dir,'claude'),registerAccount(dir,'claude','claude1'),registerAccount(dir,'claude','dani')])
+  await mkdir(join(cliHome(dir,'claude','claude1'),'projects','work'),{recursive:true})
+  await writeFile(join(cliHome(dir,'claude','claude1'),'projects','work','session.jsonl'),'transcript')
+  const weekResetAt=new Date(Date.now()+86_400_000).toISOString()
+  await control.recordSetupOutcome(owner,{preset:{...claudeA,authProfile:'claude1'},quotaScope:'claude@claude1',outcome:'completed',weekResetAt})
+  assert.deepEqual(JSON.parse((await run('rename','claude1','sofi')).stdout),{renamed:'claude1',authProfile:'sofi'})
+  const health=await control.scheduledSetupHealth(owner)
+  assert.equal(health['claude@sofi'].weekResetAt,weekResetAt)
+  assert.equal(health['claude@claude1'],undefined)
+  assert.ok((await stat(join(cliHome(dir,'claude','sofi'),'.credentials.json'))).isFile(),'credentials move with the login')
+  await assert.rejects(run('rename','sofi','dani'),/already exists/)
+  await assert.rejects(run('rename','missing','other'),/No auth profile missing/)
+  await assert.rejects(run('rename','sofi','../escape'),/Invalid auth profile name/)
+  // A conversation on the default Claude home that also linked this login (production shape).
+  const statePath=join(dir,'control-state.json'),state=JSON.parse(await readFile(statePath,'utf8'))
+  state.sessions=[{sessionId:'00000000-0000-4000-8000-000000000001',hasStarted:true,cli:'claude',linked:[{cli:'claude',authProfile:'sofi',sessionId:'00000000-0000-4000-8000-000000000002',hasStarted:true}]}]
+  await writeFile(statePath,JSON.stringify(state))
+  assert.deepEqual(JSON.parse((await run('remove','sofi')).stdout),{removed:'sofi'})
+  assert.equal((await control.status()).sessions?.[0].linked,undefined,'the redundant link is dropped and state stays readable')
+  await assert.rejects(stat(join(dir,'cli','profiles','sofi')),/ENOENT/)
+  assert.equal(await readFile(join(cliHome(dir,'claude'),'projects','work','session.jsonl'),'utf8'),'transcript','the conversation still resumes from the default home')
+  assert.equal((await control.scheduledSetupHealth(owner))['claude@sofi'],undefined)
+  assert.deepEqual((await setupCandidates(dir,{sessionId:'00000000-0000-4000-8000-000000000000',preset:claudeA})).map(quotaScope),['claude','claude@dani'])
+})
 
 test('a single saved Codex setup waits for its reported reset and completes without duplicating the occurrence',async()=>{
   const resetAt=new Date(Date.now()+900).toISOString()

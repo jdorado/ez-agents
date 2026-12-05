@@ -60,7 +60,7 @@ async function main() {
   script list | show SCRIPT_ID | remove SCRIPT_ID
   script register|update SCRIPT_ID (--file WORKSPACE_PATH --interpreter COMMAND | --plugin PLUGIN) [--arg=VALUE ...] [--timeout-seconds N]
 Execution types: agent (prompt, client, model, effort) or script (registered script ID and saved arguments).
-Claude and Codex steps rotate through their registered accounts. Use ezenciel-agents-ai profile add --cli claude|codex to add one.
+Claude and Codex steps start on the registered account whose weekly usage window resets soonest. Use ezenciel-agents-ai profile add --cli claude|codex to add one.
 A script registration references an entry point inside the agent workspace and records its SHA-256. Core invokes
 the installed interpreter with the entry point and arguments directly, without a shell or a model. Changed entry-point
 bytes refuse to run until an explicit script update. The hash covers that file only, not imported dependencies.

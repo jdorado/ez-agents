@@ -422,7 +422,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
         if (current && await authorized(current)) {
           const round = attempts.slice(roundStart)
           const choice = started.execution!
-          const candidates = run.scheduled ? await setupCandidates(config.controlDir, choice, state.accountCursor)
+          const candidates = run.scheduled ? await setupCandidates(config.controlDir, choice, state.setupHealth)
             : await chatCandidates(config.controlDir, choice)
           let next = nextSetup(candidates, round, ignoreHealth ? {} : await setupAvailability(current, run.id))
           if (!next.preset && !run.scheduled && !round.length && !ignoreHealth) { ignoreHealth = true; next = nextSetup(candidates, round) }
@@ -435,7 +435,6 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
             throw new SetupsUnavailableError(unavailableSummary(attempts))
           }
           preset = next.preset
-          if (run.scheduled) await control.recordAccountSelection(current, preset)
         }
         await runs.patch(run.id, { attempts })
         return preset
@@ -614,6 +613,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
                 if (startup) {
                   const { continues, ...failure } = failed ? attemptFailure(observed!) : { continues: false }
                   settle({ outcome: cancelled ? 'cancelled' : failed ? 'failed' : 'completed', exitCode: code, ...failure,
+                    ...(observed?.weekResetAt ? { weekResetAt: observed.weekResetAt } : {}),
                     ...(observed?.nativeTerminal ? { nativeTerminal: observed.nativeTerminal } : {}), ...(telemetry ? { telemetry: telemetry.result() } : {}) })
                   if (!cancelled) await control.recordSetupOutcome(owner, attempts.at(-1)!)
                   await runs.patch(run.id, { attempts })
