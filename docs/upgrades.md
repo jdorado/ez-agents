@@ -290,7 +290,7 @@ field to remain unchanged. A completed main upgrade exits the active supervisor
 after publishing its receipt; the retained bootstrap is then restarted by the
 host service and loads the new package root.
 
-The updater also records the exact Library beta.23 to beta.24 migration `library-workspace-mount-v1`, which accepts only the new `workspace: true` read-only mount on the `library` service with every other manifest and deployment field unchanged; a workspace mount is never accepted otherwise, because it grants a plugin read access to the agent workspace.
+The updater also records the Library migration `library-workspace-mount-v1` (introduced by beta.24), which accepts only the new `workspace: true` read-only mount on the `library` service with every other manifest and deployment field unchanged; a workspace mount is never accepted otherwise, because it grants a plugin read access to the agent workspace. It is defined by that change rather than by a version pair, because the automatic updater prepares the newest release directly: an agent on any older Library release takes it in one step. Define a new reviewed migration the same way, or an agent more than one release behind it never updates automatically.
 
 ## Contributor acceptance
 

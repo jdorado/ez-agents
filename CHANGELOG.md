@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.91.0
+
+- An automatic Library update no longer stalls when the agent is more than one release behind the workspace-mount migration. The reviewed migration `library-workspace-mount-v1` admitted only the exact step beta.23 to beta.24, but the automatic updater always prepares the newest release, so an agent on beta.22 or older retried beta.25 every six hours and logged "Automatic update of library failed" without progress. The migration is now defined by the change it reviews: the `library` service gains `workspace: true`, and every other manifest and deployment field (version aside) is unchanged. An agent on any older Library release takes it in one step; any other layout change in the same jump is still refused, and a workspace mount is still never accepted for another plugin or service.
+
 ## 0.90.0
 
 - A schedule can wait for the owner's foreground turn: `ezenciel-agents-schedule create|edit --defer-while-foreground`. Before, a due occurrence started next to a queued or running owner chat or application turn, so a heavy scheduled job competed with the reply the owner was waiting for. Now a deferring task's due occurrence stays due while such a turn is queued or running and starts on the first tick after it ends; nothing is skipped. Other owners' runs, scheduled, external, task and conversation-close runs do not hold it. `--no-defer-while-foreground` turns it off, edit keeps the saved choice otherwise, and a manual `trigger` never waits. Off by default.

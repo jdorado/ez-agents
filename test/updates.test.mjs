@@ -58,17 +58,17 @@ function tar(entries) {
  }
  return gzipSync(Buffer.concat([...chunks,Buffer.alloc(1024)]));
 }
-async function fixture(t,kind='main') {
+async function fixture(t,kind='main',id='sample',[from,to]=['0.1.0','0.1.1']) {
  const root=await fs.realpath(await fs.mkdtemp(path.join(tmpdir(),'ez-update-')));t.after(()=>fs.rm(root,{recursive:true,force:true}));
  const deployment=path.join(root,'agent'),home=path.join(deployment,'tools'),old=path.join(root,'old'),source=path.join(root,'candidate');
  for(const d of [home,old,source,path.join(home,'bin'),path.join(home,'updates'),path.join(deployment,'mind'),path.join(deployment,'control')])await fs.mkdir(d,{recursive:true});
- const pkg={name:'@ez-test/example',version:'0.1.0',packageManager:'pnpm@10.30.3',type:'module',files:['bin','src','docker','compose.yaml','compose.whatsapp.yaml','.dockerignore','Dockerfile'],bin:{example:'bin/example.mjs'},ezRelease:contract(kind)};
+ const pkg={name:'@ez-test/example',version:from,packageManager:'pnpm@10.30.3',type:'module',files:['bin','src','docker','compose.yaml','compose.whatsapp.yaml','.dockerignore','Dockerfile'],bin:{example:'bin/example.mjs'},ezRelease:contract(kind)};
  const stub=text=>`export const revision=${JSON.stringify(text)};\n`;
  const files={'package.json':JSON.stringify(pkg),'compose.yaml':'services: {}\n','compose.whatsapp.yaml':'services: {}\n','.dockerignore':'','Dockerfile':'FROM scratch AS runtime','docker/pnpm-lock.yaml':'lockfileVersion: 9.0\n','src/host-executor.ts':'','src/control-state.ts':'export class ControlStore{async validate(){}}\n','src/plugins/manager.mjs':stub('old'),'bin/example.mjs':'#!/usr/bin/env node\nconsole.log("example")','bin/ezenciel-agents.mjs':'console.log("0.1.1")'};
  let record,target='main';
  if(kind==='plugin') {
-  target='sample';files['ez-plugin.json']=JSON.stringify({schemaVersion:1,id:'sample',version:pkg.version,commands:{sample:{executable:'bin/example.mjs',args:[]}},skills:[]});
-  files['ez-deployment.json']=JSON.stringify({schemaVersion:1,services:{sample:{buildTarget:'runtime',volumes:{profile:'/state'},healthcheck:['node','--version']}},commands:{sample:{service:'sample',argv:['node','/app/bin/example.mjs']}},exports:{}});
+  target=id;files['ez-plugin.json']=JSON.stringify({schemaVersion:1,id,version:pkg.version,commands:{[id]:{executable:'bin/example.mjs',args:[]}},skills:[]});
+  files['ez-deployment.json']=JSON.stringify({schemaVersion:1,services:{[id]:{buildTarget:'runtime',volumes:{profile:'/state'},healthcheck:['node','--version']}},commands:{[id]:{service:id,argv:['node','/app/bin/example.mjs']}},exports:{}});
   pkg.files.push('ez-plugin.json','ez-deployment.json');files['package.json']=JSON.stringify(pkg);
  }
  for(const [name,text]of Object.entries(files)){await fs.mkdir(path.dirname(path.join(old,name)),{recursive:true});await fs.writeFile(path.join(old,name),text,{mode:name.startsWith('bin/')?0o755:0o644});}
@@ -83,8 +83,8 @@ async function fixture(t,kind='main') {
   record={revision:s.revision,source:old,project:`ezp-${digest(home).slice(0,16)}-${target}`,manifest:s.manifest,deployment:s.deployment,compose:path.join(base,'compose.json')};
   await atomic(record.compose,await compose(config,record,{},home));
  }
- await atomic(path.join(home,'registry.json'),{schemaVersion:1,owner:home,plugins:record?{sample:record}:{},commands:record?{sample:'sample'}:{}});
- await fs.cp(old,source,{recursive:true});pkg.version='0.1.1';await atomic(path.join(source,'package.json'),pkg);await fs.writeFile(path.join(source,'src/plugins/manager.mjs'),stub('candidate'));
+ await atomic(path.join(home,'registry.json'),{schemaVersion:1,owner:home,plugins:record?{[id]:record}:{},commands:record?{[id]:id}:{}});
+ await fs.cp(old,source,{recursive:true});pkg.version=to;await atomic(path.join(source,'package.json'),pkg);await fs.writeFile(path.join(source,'src/plugins/manager.mjs'),stub('candidate'));
  if(kind==='plugin'){const m=await read(path.join(source,'ez-plugin.json'));m.version=pkg.version;await atomic(path.join(source,'ez-plugin.json'),m);}
  const pack=async()=>{const entries=[];async function walk(dir,prefix=''){for(const e of await fs.readdir(dir,{withFileTypes:true})){const rel=prefix+e.name;if(e.isDirectory())await walk(path.join(dir,e.name),rel+'/');else entries.push(['package/'+rel,await fs.readFile(path.join(dir,e.name))]);}}await walk(source);const file=path.join(root,'candidate.tgz');await fs.writeFile(file,tar(entries));return file;};
  return {root,home,old,source,agent,config,record,target,pack};
@@ -374,15 +374,15 @@ test('reviewed Library beta14 command migration is exact and fail-closed',()=>{
  assert.equal(reviewedPluginDeploymentMigration('library',old,next).id,'library-query-contract-v1');
  const unsafe=structuredClone(next);unsafe.deployment.services.library.cpus=4;assert.equal(reviewedPluginDeploymentMigration('library',old,unsafe),undefined);
 });
-test('reviewed Library workspace mount migration is exact and fail-closed',()=>{
+test('reviewed Library workspace mount migration admits only that change and fails closed',()=>{
  const manifest=version=>({schemaVersion:1,id:'library',version,description:'library',commands:{library:{executable:'bin/ez-library.mjs',args:[]}},skills:['skills/library/SKILL.md']});
  const deployment=workspace=>({schemaVersion:3,services:{library:{buildTarget:'runtime',volumes:{data:'/state'},...(workspace===undefined?{}:{workspace}),healthcheck:['node','/app/bin/ez-library.mjs','--version'],memoryMiB:4096,cpus:2}},commands:{library:{service:'library',argv:['node','/app/bin/ez-library.mjs']}},sharedServices:{}});
  const old={manifest:manifest('0.1.0-beta.23'),deployment:deployment()},next={manifest:manifest('0.1.0-beta.24'),deployment:deployment(true)};
  const migrate=(change,from=old)=>{const value=structuredClone(next);change?.(value);return reviewedPluginDeploymentMigration('library',from,value);};
  assert.deepEqual(migrate(),{id:'library-workspace-mount-v1',files:['ez-plugin.json','ez-deployment.json'],changes:['mount the agent workspace read-only in the library service']});
  assert.equal(reviewedPluginDeploymentMigration('other',old,next),undefined);
- assert.equal(migrate(n=>{n.manifest.version='0.1.0-beta.25';}),undefined);
- assert.equal(migrate(undefined,{...old,manifest:manifest('0.1.0-beta.22')}),undefined);
+ // The review is of the change, not the version pair: an agent several releases behind takes it in one step.
+ assert.equal(migrate(n=>{n.manifest.version='0.1.0-beta.25';},{...old,manifest:manifest('0.1.0-beta.22')}).id,'library-workspace-mount-v1');
  assert.equal(migrate(n=>{n.deployment.services.library.volumes.extra='/extra';}),undefined);
  assert.equal(migrate(n=>{n.deployment.services.library.environment={EXTRA:'1'};}),undefined);
  assert.equal(migrate(n=>{n.deployment.services.library.cpus=4;}),undefined);
@@ -393,6 +393,23 @@ test('reviewed Library workspace mount migration is exact and fail-closed',()=>{
  assert.equal(migrate(n=>{n.manifest.description='changed';}),undefined);
  assert.equal(migrate(n=>{n.manifest.commands.extra={executable:'bin/ez-library.mjs',args:[]};}),undefined);
  const mounted=structuredClone(old);mounted.deployment.services.library.workspace=true;assert.equal(migrate(undefined,mounted),undefined);
+});
+test('an agent several Library releases behind takes the reviewed workspace mount through the automatic path',async t=>{
+ const f=await fixture(t,'plugin','library',['0.1.0-beta.22','0.1.0-beta.25']),deployment=await read(path.join(f.source,'ez-deployment.json'));
+ deployment.services.library.workspace=true;await atomic(path.join(f.source,'ez-deployment.json'),deployment);
+ const data=await fs.readFile(await f.pack()),{createHash}=await import('node:crypto'),original=globalThis.fetch;
+ const pkg={name:'@ez-test/example',version:'0.1.0-beta.25',dist:{tarball:'https://registry.npmjs.org/@ez-test/example/-/example-0.1.0-beta.25.tgz',integrity:'sha512-'+createHash('sha512').update(data).digest('base64')}};
+ globalThis.fetch=async url=>new Response(String(url).endsWith('.tgz')?data:JSON.stringify(String(url).endsWith('/0.1.0-beta.25')?pkg:{name:pkg.name,'dist-tags':{latest:pkg.version,beta:pkg.version},versions:{[pkg.version]:pkg}}));
+ t.after(()=>globalThis.fetch=original);
+ await atomic(path.join(f.home,'updates/supervisor.json'),{at:Date.now()});
+ const queued=await queueAutomatic(f.home,await command(f.home,['check']));
+ assert.equal(queued?.status,'queued');assert.equal(queued.version,'0.1.0-beta.25');assert.equal(queued.deploymentMigration?.id,'library-workspace-mount-v1');
+ // Any other layout change in the same jump still needs its own review.
+ for(const job of await jobs(f.home))await fs.rm(jobPath(f.home,job.id),{recursive:true,force:true});
+ deployment.services.library.volumes.extra='/extra';await atomic(path.join(f.source,'ez-deployment.json'),deployment);
+ const widened=await fs.readFile(await f.pack());pkg.dist.integrity='sha512-'+createHash('sha512').update(widened).digest('base64');
+ globalThis.fetch=async url=>new Response(String(url).endsWith('.tgz')?widened:JSON.stringify(String(url).endsWith('/0.1.0-beta.25')?pkg:{name:pkg.name,'dist-tags':{latest:pkg.version,beta:pkg.version},versions:{[pkg.version]:pkg}}));
+ assert.equal(await queueAutomatic(f.home,await command(f.home,['check'])),null);assert.deepEqual(await jobs(f.home),[]);
 });
 test('main transaction stages before stopping, pins rollback image, preserves state and rebinds root',async t=>{
  const f=await externalState(await fixture(t)),job=await queued(f),r=runtime(f);

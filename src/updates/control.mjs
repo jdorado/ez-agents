@@ -70,9 +70,12 @@ function normalizedLibraryDeployment(value) {
   return result;
 }
 // A workspace mount gives a plugin read access to the agent workspace, so it is never
-// accepted generally: only this exact, named review lets an automatic update grant it.
+// accepted generally: only this named review lets an automatic update grant it. The
+// review is of the change itself (Library's service gains `workspace: true`, nothing
+// else in its deployment or manifest moves), not of a version pair, because the
+// automatic updater jumps straight to the newest release from any older one.
 function libraryWorkspaceMount(target,old,next) {
-  if(target!=='library'||old?.manifest?.id!=='library'||old.manifest.version!=='0.1.0-beta.23'||next?.manifest?.id!=='library'||next.manifest.version!=='0.1.0-beta.24')return undefined;
+  if(target!=='library'||old?.manifest?.id!=='library'||next?.manifest?.id!=='library')return undefined;
   const library=next.deployment?.services?.library;
   if(old.deployment?.services?.library?.workspace!==undefined||library?.workspace!==true)return undefined;
   const {workspace,...rest}=library,without=structuredClone(next.deployment);without.services.library=rest;
