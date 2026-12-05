@@ -140,8 +140,8 @@ Register each Claude or Codex account once with
 `ezenciel-agents-ai profile add --cli claude` or
 `ezenciel-agents-ai profile add --cli codex` and finish the printed native
 sign-in. The same pool serves all tasks of that client. Existing credential homes
-join the pool in place. A task with only `--cli codex --model MODEL` rotates within
-Codex. To try Claude before Codex, use:
+join the pool in place. A task with only `--cli codex --model MODEL` stays within
+Codex's pool. To try Claude before Codex, use:
 
 ```sh
 ezenciel-agents-schedule create --name Daily --cli claude --model opus \
@@ -178,11 +178,14 @@ These same completion and fallback rules apply after a graceful relay upgrade
 adopts a running native session. Adoption attaches to that session; only an
 eligible terminal failure starts the next saved setup.
 
-Each Claude or Codex step starts after the last account selected for that
-client and tries eligible accounts in round-robin order. The rotation is shared
-by scheduled tasks on the agent and survives relay restarts. The next model step
-uses its own client's rotation after the current step's accounts are exhausted
-under the same failure rules. Known quota cooldowns skip individual accounts.
+Each Claude or Codex step starts on the eligible account whose weekly usage
+window resets soonest, so the quota that would expire first is spent first.
+Every Claude run reports its login's weekly reset (`rate_limit_event`
+`unifiedWindows.seven_day`); core keeps the latest one per login in control state
+and rolls a passed reset forward by whole weeks. Accounts with no reported reset
+go last, in registration order. Codex sessions report their 7-day window's reset
+from `account/rateLimits`. The next model step uses its own client's order after the current
+step's accounts are exhausted under the same failure rules. Known quota cooldowns skip individual accounts.
 Unknown reset times use spaced checks (5, 15, 30, then 60 minutes). A concurrent
 older run's success does not erase a future reset. Desktop Codex and explicit
 Codex provider bindings retain their own authentication.

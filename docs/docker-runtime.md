@@ -335,9 +335,13 @@ Runs use the signed-in default model; pin specific models in
 One agent can keep several owner-provisioned Codex or Claude logins, for example
 a work and a personal account. Each named profile is a separate native home,
 `control/cli/profiles/<name>/<cli>` (`CODEX_HOME` or `CLAUDE_CONFIG_DIR`), with
-its own credentials, configuration and native sessions. Scheduled tasks rotate
-through the credential homes for the selected client, including the existing
-unnamed home if it has credentials. For a host-capable agent, the host worker
+its own credentials, configuration and native sessions. Scheduled tasks use
+the credential homes for the selected client, including the existing unnamed home
+if it has credentials, starting with the one whose weekly window resets soonest.
+`ezenciel-agents-ai profile rename <name> <new-name>` gives a login a clearer
+name, such as its account's, keeping its credentials, conversations and limit
+history; `profile remove <name>` deletes a login and keeps its Claude
+transcripts in the unnamed Claude home. For a host-capable agent, the host worker
 also detects logins stored in the native credential store. Add an account and get its native sign-in
 command with:
 
