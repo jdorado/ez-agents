@@ -73,7 +73,8 @@ function normalizedLibraryDeployment(value) {
 // accepted generally: only this named review lets an automatic update grant it. The
 // review is of the change itself (Library's service gains `workspace: true`, nothing
 // else in its deployment or manifest moves), not of a version pair, because the
-// automatic updater jumps straight to the newest release from any older one.
+// automatic updater jumps straight to the newest release from any older one. Its only
+// caller, eligibility, refuses a downgrade before asking.
 function libraryWorkspaceMount(target,old,next) {
   if(target!=='library'||old?.manifest?.id!=='library'||next?.manifest?.id!=='library')return undefined;
   const library=next.deployment?.services?.library;

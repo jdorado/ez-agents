@@ -409,6 +409,7 @@ test('an agent several Library releases behind takes the reviewed workspace moun
  deployment.services.library.volumes.extra='/extra';await atomic(path.join(f.source,'ez-deployment.json'),deployment);
  const widened=await fs.readFile(await f.pack());pkg.dist.integrity='sha512-'+createHash('sha512').update(widened).digest('base64');
  globalThis.fetch=async url=>new Response(String(url).endsWith('.tgz')?widened:JSON.stringify(String(url).endsWith('/0.1.0-beta.25')?pkg:{name:pkg.name,'dist-tags':{latest:pkg.version,beta:pkg.version},versions:{[pkg.version]:pkg}}));
+ await assert.rejects(eligibility(f.home,'library',f.source,true),/separately reviewed migration/);
  assert.equal(await queueAutomatic(f.home,await command(f.home,['check'])),null);assert.deepEqual(await jobs(f.home),[]);
 });
 test('main transaction stages before stopping, pins rollback image, preserves state and rebinds root',async t=>{
