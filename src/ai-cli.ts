@@ -1,7 +1,7 @@
 import { parseArgs } from 'node:util'
 import { randomBytes } from 'node:crypto'
 import { dirname, join } from 'node:path'
-import { mkdir, readFile } from 'node:fs/promises'
+import { cp, lstat, mkdir, readFile, rename, rm } from 'node:fs/promises'
 import { authProfileStatus, readModels, presetLabel, presetProvider, resolveFallbacks, sameChoice, sameEngine, validateSelection, type AiPreset, type ModelChoice } from './ai.js'
 import { AUTH_PROFILE_CLIS, cliHome, provisionedHome } from './auth-profile.js'
 import { ControlStore } from './control-state.js'
@@ -12,10 +12,11 @@ import { ApplicationBindings } from './application-channel.js'
 import { ownsRun } from './identity.js'
 import type { RunRecord } from './runs.js'
 
-const usage='Usage: ezenciel-agents-ai list | select --cli <installed-cli> [--auth-profile <name>] [--provider <provider>] [--model <model>] [--effort <effort>] | default | profiles | profile add --cli codex|claude [--auth-profile <name>] | fallbacks [--fallback cli=CLI[,auth-profile=NAME][,provider=ID][,model=MODEL][,effort=EFFORT] ... | --clear] | telemetry [on|off] | new [--if-idle]'
+const usage='Usage: ezenciel-agents-ai list | select --cli <installed-cli> [--auth-profile <name>] [--provider <provider>] [--model <model>] [--effort <effort>] | default | profiles | profile add --cli codex|claude [--auth-profile <name>] | profile rename <name> <new-name> | profile remove <name> | fallbacks [--fallback cli=CLI[,auth-profile=NAME][,provider=ID][,model=MODEL][,effort=EFFORT] ... | --clear] | telemetry [on|off] | new [--if-idle]'
 const {values,positionals}=parseArgs({allowPositionals:true,options:{help:{type:'boolean'},cli:{type:'string'},'auth-profile':{type:'string'},provider:{type:'string'},model:{type:'string'},effort:{type:'string'},fallback:{type:'string',multiple:true},clear:{type:'boolean'},'if-idle':{type:'boolean'}}})
 if(values.help){
-  console.log(`${usage}\nChoose only values returned by list. Run inside a turn, select changes the AI of that turn's conversation (the Telegram chat, or the Slack/application channel or thread it came from) from the next message on; changing client, login or provider starts a new conversation there (files kept; the old conversation gets no closing turn). Run by the owner outside a turn, it changes the Telegram chat. default makes the selected AI the choice for new conversations. Queued work is unchanged.\nAuth profiles are separate owner-provisioned Codex/Claude logins with their own configuration and sessions; changing profile starts a new conversation. profile add appends an account to its client pool and prints the native login command; profiles reports read-only login status without secrets.\nfallbacks sets the ordered chain tried after the selected AI for chat and application turns, captured when work is queued. An entry for the selected AI's CLI without provider, model or effort keeps the turn's own model and effort. Core advances only when a setup is unavailable or rejected before work, or stopped at its usage limit (a Codex chat setup advances only when its CLI is unavailable); a fallback Claude login resumes the conversation's Claude session; another client or Codex login resumes its own native session for that conversation. Without options it shows the chain.\ntelemetry on records per-attempt model, token, tool and error-category counts in run records (ezenciel-agents-schedule run RUN_ID); off by default; never prompts, tool arguments/results or costs.\nnew starts a fresh owner Telegram conversation like /new (files and memory kept; the old conversation gets its closing turn). It never splits a turn: while an owner chat or application turn is queued or running it changes nothing and fails, or with --if-idle prints {"rotated":false,"reason":"foreground-active"} and exits 0. Works for the owner outside a turn and inside an owner scheduled run (agent or script); inside an owner chat turn that turn is itself active, so it never rotates there. Application and reply-only runs cannot. Needs the running relay.`)
+  console.log(`${usage}\nChoose only values returned by list. Run inside a turn, select changes the AI of that turn's conversation (the Telegram chat, or the Slack/application channel or thread it came from) from the next message on; changing client, login or provider starts a new conversation there (files kept; the old conversation gets no closing turn). Run by the owner outside a turn, it changes the Telegram chat. default makes the selected AI the choice for new conversations. Queued work is unchanged.\nAuth profiles are separate owner-provisioned Codex/Claude logins with their own configuration and sessions; changing profile starts a new conversation. profile add appends an account to its client pool and prints the native login command; profile rename gives a login a clearer name (an account name, say) and keeps its credentials, conversations and limit history; profile remove deletes a login home and its credentials, keeping its Claude conversation transcripts in the default Claude home; it refuses while a saved AI choice or a Codex conversation uses it. Work that already captured the login may fail. profiles reports read-only login status without secrets.
+Scheduled Claude and Codex work starts on the pooled login whose weekly usage window resets soonest, as last reported by its own runs, so the quota that expires first is spent first; a login with no reported reset goes last, and a login at its limit is passed over until it resets.\nfallbacks sets the ordered chain tried after the selected AI for chat and application turns, captured when work is queued. An entry for the selected AI's CLI without provider, model or effort keeps the turn's own model and effort. Core advances only when a setup is unavailable or rejected before work, or stopped at its usage limit (a Codex chat setup advances only when its CLI is unavailable); a fallback Claude login resumes the conversation's Claude session; another client or Codex login resumes its own native session for that conversation. Without options it shows the chain.\ntelemetry on records per-attempt model, token, tool and error-category counts in run records (ezenciel-agents-schedule run RUN_ID); off by default; never prompts, tool arguments/results or costs.\nnew starts a fresh owner Telegram conversation like /new (files and memory kept; the old conversation gets its closing turn). It never splits a turn: while an owner chat or application turn is queued or running it changes nothing and fails, or with --if-idle prints {"rotated":false,"reason":"foreground-active"} and exits 0. Works for the owner outside a turn and inside an owner scheduled run (agent or script); inside an owner chat turn that turn is itself active, so it never rotates there. Application and reply-only runs cannot. Needs the running relay.`)
   process.exit(0)
 }
 if (!process.env.EZ_CONTROL_DIR) throw new Error('Use this agent’s bound control directory')
@@ -46,6 +47,25 @@ else if(positionals[0]==='profile' && positionals[1]==='add'){
   const login = cli === 'codex' ? `CODEX_HOME=${home} codex login`
     : `CLAUDE_CONFIG_DIR=${home} claude auth login (or store a \`claude setup-token\` token in ${home}/oauth-token, mode 600)`
   console.log(JSON.stringify({cli,authProfile:name,home,created,ownerLogin:login}))
+}
+else if(positionals[0]==='profile' && (positionals[1]==='rename' || positionals[1]==='remove')){
+  const [, action, from, to]=positionals
+  if(!from || (action==='rename') !== Boolean(to) || positionals.length>(action==='rename' ? 4 : 3))throw new Error(usage)
+  const profiles=join(controlDir,'cli','profiles'), source=join(profiles,from)
+  const exists=(target:string)=>lstat(target).then(()=>true,()=>false)
+  await new ControlStore(controlDir,900000).changeAuthProfile(from,to,async()=>{
+    if(!(await lstat(source).then(entry=>entry.isDirectory(),()=>false)))throw new Error(`No auth profile ${from}`)
+    if(to){
+      if(await exists(join(profiles,to)))throw new Error(`Auth profile ${to} already exists`)
+      await rename(source,join(profiles,to))
+      return
+    }
+    // Claude finds a conversation's transcript in any of the agent's Claude homes.
+    const transcripts=join(cliHome(controlDir,'claude',from),'projects')
+    if(await exists(transcripts))await cp(transcripts,join(cliHome(controlDir,'claude'),'projects'),{recursive:true,force:false,errorOnExist:false})
+    await rm(source,{recursive:true})
+  })
+  console.log(JSON.stringify(to ? {renamed:from,authProfile:to} : {removed:from}))
 }
 else if(positionals[0]==='fallbacks'){
   const control=new ControlStore(controlDir,900000)
