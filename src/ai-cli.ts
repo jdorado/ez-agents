@@ -51,7 +51,7 @@ else if(positionals[0]==='profile' && positionals[1]==='add'){
 else if(positionals[0]==='profile' && (positionals[1]==='rename' || positionals[1]==='remove')){
   const [, action, from, to]=positionals
   if(!from || (action==='rename') !== Boolean(to) || positionals.length>(action==='rename' ? 4 : 3))throw new Error(usage)
-  const profiles=join(controlDir,'cli','profiles'), source=join(profiles,from)
+  const profiles=join(controlDir,'cli','profiles'), source=join(profiles,from), removed=join(profiles,`.removed-${from}-${process.pid}`)
   const exists=(target:string)=>lstat(target).then(()=>true,()=>false)
   await new ControlStore(controlDir,900000).changeAuthProfile(from,to,async()=>{
     if(!(await lstat(source).then(entry=>entry.isDirectory(),()=>false)))throw new Error(`No auth profile ${from}`)
@@ -60,11 +60,15 @@ else if(positionals[0]==='profile' && (positionals[1]==='rename' || positionals[
       await rename(source,join(profiles,to))
       return
     }
-    // Claude finds a conversation's transcript in any of the agent's Claude homes.
-    const transcripts=join(cliHome(controlDir,'claude',from),'projects')
-    if(await exists(transcripts))await cp(transcripts,join(cliHome(controlDir,'claude'),'projects'),{recursive:true,force:false,errorOnExist:false})
-    await rm(source,{recursive:true})
+    // Out of the pool at once; the slow copy and delete happen after the lock.
+    await rename(source,removed)
   })
+  if(!to){
+    // Claude finds a conversation's transcript in any of the agent's Claude homes.
+    const transcripts=join(removed,'claude','projects')
+    if(await exists(transcripts))await cp(transcripts,join(cliHome(controlDir,'claude'),'projects'),{recursive:true,force:false,errorOnExist:false})
+    await rm(removed,{recursive:true})
+  }
   console.log(JSON.stringify(to ? {renamed:from,authProfile:to} : {removed:from}))
 }
 else if(positionals[0]==='fallbacks'){

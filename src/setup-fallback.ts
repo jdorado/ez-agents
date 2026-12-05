@@ -199,6 +199,10 @@ export const codexResetAt = (limits: any): string | undefined => {
   return resets.length ? epochSeconds(Math.max(...resets)) : undefined
 }
 
+// The weekly (7-day) Codex window's reset, used or not.
+export const codexWeekResetAt = (limits: any): string | undefined =>
+  epochSeconds([limits?.primary, limits?.secondary].find(w => w?.windowDurationMins === 10080)?.resetsAt)
+
 export const startupLine = (state: { workBegan: boolean; rejection?: StartupRejection; nativeTerminal?: NativeTerminal; weekResetAt?: string }): string =>
   JSON.stringify({ type: 'ez.startup', workBegan: state.workBegan, ...(state.rejection ? { rejection: state.rejection } : {}),
     ...(state.weekResetAt ? { weekResetAt: state.weekResetAt } : {}),

@@ -438,7 +438,7 @@ test('later tasks start on the login whose weekly window resets soonest and skip
   }finally{await f.close()}
 })
 
-test('a Codex-only task keeps its first Codex account and pools a newly registered one', async () => {
+test('a Codex-only task with no reported weekly reset keeps its first account and pools a newly registered one', async () => {
   const f = await fixture('codex-pool', [], [], codexA, { accounts: [['codex','first'], ['claude','another-client']] })
   try {
     assert.equal((await f.done()).status, 'completed')
@@ -641,7 +641,8 @@ test('Codex native session reports typed pre-work rejection and work start',asyn
     const program=`const rl=require('readline').createInterface({input:process.stdin});const send=x=>process.stdout.write(JSON.stringify(x)+'\\n');
 const event=(method,params)=>send({method,params:{threadId:'th',...params}});
 rl.on('line',line=>{const q=JSON.parse(line);if(!q.id)return;
-if(q.method==='initialize' || q.method==='account/rateLimits/read')return send({id:q.id,result:{}});
+if(q.method==='initialize')return send({id:q.id,result:{}});
+if(q.method==='account/rateLimits/read')return send({id:q.id,result:{rateLimits:{primary:{usedPercent:10,windowDurationMins:300,resetsAt:1791460800},secondary:{usedPercent:40,windowDurationMins:10080,resetsAt:1791900000}}}});
 if(q.method==='thread/start')return send({id:q.id,result:{thread:{id:'th'}}});
 if(q.method==='turn/start'){send({id:q.id,result:{turn:{id:'one'}}});event('turn/started',{turn:{id:'one'}});
  event('item/started',{item:{type:'userMessage'}});${worked ? "event('item/started',{item:{type:'agentMessage'}});" : ''}
@@ -651,7 +652,8 @@ if(q.method==='turn/start'){send({id:q.id,result:{turn:{id:'one'}}});event('turn
     const code=await runCodexSession({nativeSession:true,workspace:'/tmp',controlDir:'/tmp/control',model:'gpt-6-sol',prompt:'work'},{launch:()=>spawn(process.execPath,['-e',program],{stdio:['pipe','pipe','pipe'],detached:process.platform!=='win32'}),emit:line=>output.push(line)})
     assert.equal(code,1)
     const o=startupObserver();o.write(output.join('\n')+'\n')
-    assert.deepEqual(o.result(),{workBegan:worked,rejection:{category:'quota',resetAt:'2026-10-08T12:00:00.000Z'}})
+    // The 7-day window's reset is reported whether or not it is exhausted.
+    assert.deepEqual(o.result(),{workBegan:worked,rejection:{category:'quota',resetAt:'2026-10-08T12:00:00.000Z'},weekResetAt:'2026-10-13T14:00:00.000Z'})
   }
 })
 

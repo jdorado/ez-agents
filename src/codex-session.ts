@@ -5,7 +5,7 @@ import { createInterface } from 'node:readline'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 import { terminateJob, validateCodexProvider, type CodexProviderBinding } from './executor.js'
-import { codexRejection, codexResetAt, startupLine } from './setup-fallback.js'
+import { codexRejection, codexResetAt, codexWeekResetAt, startupLine } from './setup-fallback.js'
 import { telemetryObserver } from './run-telemetry.js'
 
 type Options = {workspace:string;controlDir:string;toolsHome?:string;sharedWorkspace?:string;additionalWorkspaces?:string[];model?:string;effort?:string;prompt:string;codexSandbox?:'external';codexProvider?:CodexProviderBinding;telemetry?:boolean;sessionId?:string;isResume?:boolean;codexAutoCompactTokens?:number;codexCommand?:string;nativeSession?:boolean}
@@ -20,7 +20,7 @@ export async function runCodexSession(options:Options, io:{launch?:()=>ChildProc
   const provider = options.codexProvider ? validateCodexProvider(options.codexProvider) : undefined
   const child=io.launch?.() ?? spawn(options.codexCommand ?? 'codex',['app-server','--stdio','--disable','memories','--enable','skip_host_skill_discovery'],{cwd:options.workspace,env:process.env,stdio:['pipe','pipe','pipe']})
   const emit=io.emit ?? (line=>process.stdout.write(line+'\n'))
-  let id=0,threadId:string|undefined,activeTurn:string|undefined,finished=false,sawTurn=false,hadGoal=false,workBegan=false,resetAt:string|undefined
+  let id=0,threadId:string|undefined,activeTurn:string|undefined,finished=false,sawTurn=false,hadGoal=false,workBegan=false,resetAt:string|undefined,weekResetAt:string|undefined
   // Owner-enabled telemetry: app-server items and usage in the exec event shape.
   const telemetry=options.telemetry ? telemetryObserver() : undefined
   let reported=''
@@ -44,7 +44,7 @@ export async function runCodexSession(options:Options, io:{launch?:()=>ChildProc
   const settled=(goal:any)=>{
     if(goal)hadGoal=true
     if(activeTurn || goal?.status==='active')return
-    if(goal?.status==='usageLimited')emit(startupLine({workBegan,rejection:{category:'quota',...(resetAt?{resetAt}:{})}}))
+    if(goal?.status==='usageLimited')emit(startupLine({workBegan,weekResetAt,rejection:{category:'quota',...(resetAt?{resetAt}:{})}}))
     if(goal && goal.status!=='complete'){console.error(`Native goal stopped: ${goal.status}`);finish(1);return}
     if(!goal && hadGoal){fail(new Error('Native goal disappeared without verified completion'));return}
     if(!sawTurn)return
@@ -73,7 +73,7 @@ export async function runCodexSession(options:Options, io:{launch?:()=>ChildProc
       // Never turn an unexpected approval/elicitation request into permission.
       send({id:message.id,error:{code:-32601,message:`Unsupported unattended request: ${message.method}`}});fail(new Error(`Codex requires attention: ${message.method}`));return
     }
-    if(message.method==='account/rateLimits/updated')resetAt=codexResetAt(message.params?.rateLimits) ?? resetAt
+    if(message.method==='account/rateLimits/updated'){resetAt=codexResetAt(message.params?.rateLimits) ?? resetAt;weekResetAt=codexWeekResetAt(message.params?.rateLimits) ?? weekResetAt}
     if(message.params?.threadId!==threadId)return
     if(message.method==='turn/started'){activeTurn=message.params.turn.id;sawTurn=true}
     const item=message.params?.item
@@ -82,7 +82,7 @@ export async function runCodexSession(options:Options, io:{launch?:()=>ChildProc
     if(message.method==='thread/tokenUsage/updated'){const total=message.params.tokenUsage?.total
       observe({type:'turn.completed',usage:{input_tokens:total?.inputTokens,cached_input_tokens:total?.cachedInputTokens,output_tokens:total?.outputTokens}})}
     // Any item beyond the echoed input means the provider accepted the turn.
-    if(message.method==='item/started' && message.params.item?.type!=='userMessage' && !workBegan){workBegan=true;emit(startupLine({workBegan}))}
+    if(message.method==='item/started' && message.params.item?.type!=='userMessage' && !workBegan){workBegan=true;emit(startupLine({workBegan,weekResetAt}))}
     if(message.method==='thread/goal/updated')settled(message.params.goal)
     if(message.method==='thread/goal/cleared')settled(null)
     if(message.method==='turn/completed'){
@@ -93,7 +93,7 @@ export async function runCodexSession(options:Options, io:{launch?:()=>ChildProc
           observe({type:'turn.failed'})
           const rejected=codexRejection(message.params.turn.error?.codexErrorInfo)
           const category=!workBegan || rejected==='quota' ? rejected : undefined
-          if(category)emit(startupLine({workBegan,rejection:{category,...(category==='quota' && resetAt ? {resetAt} : {})}}))
+          if(category)emit(startupLine({workBegan,weekResetAt,rejection:{category,...(category==='quota' && resetAt ? {resetAt} : {})}}))
           fail(new Error(redactFailure(typeof message.params.turn.error?.message==='string'
           ? message.params.turn.error.message : 'Native turn failed without error details')))
         }
@@ -115,7 +115,7 @@ export async function runCodexSession(options:Options, io:{launch?:()=>ChildProc
     await request('initialize',{clientInfo:{name:'ezenciel-agents',version:'1'},capabilities:{experimentalApi:true}})
     send({method:'initialized',params:{}})
     // Read native quota metadata even when a rejected turn emits no update.
-    await request('account/rateLimits/read',{}).then(limits=>{resetAt=codexResetAt(limits.rateLimits)}).catch(()=>{})
+    await request('account/rateLimits/read',{}).then(limits=>{resetAt=codexResetAt(limits.rateLimits);weekResetAt=codexWeekResetAt(limits.rateLimits)}).catch(()=>{})
     const limit=options.codexAutoCompactTokens
     if(limit!==undefined && (!Number.isSafeInteger(limit) || limit<=0))throw new Error('Invalid Codex compaction token limit')
     // A chat turn resumes its conversation's native thread.
