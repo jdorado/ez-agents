@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.92.0
+
+- Scheduled and task work starts on the pooled login whose weekly window resets soonest, so quota that would expire unused is spent first. Before, a pool rotated round robin, ignoring when each account's seven-day window ends. Each run now records the login's weekly reset from Claude's `rate_limit_event` (`seven_day`) or Codex's 10080-minute rate-limit window into `setupHealth` (`weekResetAt`); candidates sort by the next reset, rolled forward a week at a time once a recorded reset has passed, and a login with no recorded reset goes after those with one, in its pool order. Quota-blocked logins are still skipped. The saved rotation cursor (`accountCursor`) is gone.
+- `ezenciel-agents-ai profile rename <name> <new-name>` and `profile remove <name>` name logins after their accounts. Rename moves the login home and every saved reference (presets, fallbacks, sessions, linked entries, setup health). Remove refuses while a saved preset or fallback, or a non-Claude session, uses the login; it moves the login's Claude conversation transcripts into the default home, clears the login from sessions and linked entries, and drops a linked entry that would then repeat the conversation's own engine or another link.
+
 ## 0.91.0
 
 - An automatic Library update no longer stalls when the agent is more than one release behind the workspace-mount migration. The reviewed migration `library-workspace-mount-v1` admitted only the exact step beta.23 to beta.24, but the automatic updater always prepares the newest release, so an agent on beta.22 or older retried beta.25 every six hours and logged "Automatic update of library failed" without progress. The migration is now defined by the change it reviews: the `library` service gains `workspace: true`, and every other manifest and deployment field (version aside) is unchanged. An agent on any older Library release takes it in one step; any other layout change in the same jump is still refused, and a workspace mount is still never accepted for another plugin or service.
