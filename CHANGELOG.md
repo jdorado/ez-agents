@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.93.0
+
+- A login that has not reported its weekly reset now runs first, so each pooled login reports once and the order then follows the resets. In 0.92.0 an unreported login sorted last, so the first login to report (the default one) always went first and the others never ran, never reported and were never considered. A login that completed a run without reporting a reset (an older client, or a Codex window it does not report), goes last instead, so it cannot hold the first place. A login found unavailable (`setupHealth` `unavailableAt`, cleared by its next success) goes last for a day, then is probed again in case it was signed in again. Quota-blocked logins are still skipped.
+
 ## 0.92.0
 
 - Scheduled and task work starts on the pooled login whose weekly window resets soonest, so quota that would expire unused is spent first. Before, a pool rotated round robin, ignoring when each account's seven-day window ends. Each run now records the login's weekly reset from Claude's `rate_limit_event` (`seven_day`) or Codex's 10080-minute rate-limit window into `setupHealth` (`weekResetAt`); candidates sort by the next reset, rolled forward a week at a time once a recorded reset has passed, and a login with no recorded reset goes after those with one, in its pool order. Quota-blocked logins are still skipped. The saved rotation cursor (`accountCursor`) is gone.

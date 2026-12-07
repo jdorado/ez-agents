@@ -182,9 +182,11 @@ Each Claude or Codex step starts on the eligible account whose weekly usage
 window resets soonest, so the quota that would expire first is spent first.
 Every Claude run reports its login's weekly reset (`rate_limit_event`
 `unifiedWindows.seven_day`); core keeps the latest one per login in control state
-and rolls a passed reset forward by whole weeks. Accounts with no reported reset
-go last, in registration order. Codex sessions report their 7-day window's reset
-from `account/rateLimits`. The next model step uses its own client's order after the current
+and rolls a passed reset forward by whole weeks. An account that has not reported
+a reset goes first, in registration order, so its first run reports one; an account
+that completed a run without reporting goes last, and one found unavailable goes
+last for a day. Codex sessions report their 7-day window's reset from
+`account/rateLimits`. The next model step uses its own client's order after the current
 step's accounts are exhausted under the same failure rules. Known quota cooldowns skip individual accounts.
 Unknown reset times use spaced checks (5, 15, 30, then 60 minutes). A concurrent
 older run's success does not erase a future reset. Desktop Codex and explicit

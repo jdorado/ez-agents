@@ -11,7 +11,7 @@ import { RunStore, activeSetup } from '../src/runs.js'
 import { runEvidence } from '../src/run-evidence.js'
 import { Scheduler } from '../src/scheduler.js'
 import { CliUnavailableError, EXECUTOR_REGISTRY, type ExecutorOptions } from '../src/executor.js'
-import { attemptFailure, codexRejection, nextSetup, quotaScope, setupCandidates, startupObserver, startupLine } from '../src/setup-fallback.js'
+import { attemptFailure, codexRejection, nextSetup, quotaScope, setupCandidates, startupObserver, startupLine, type SetupHealth } from '../src/setup-fallback.js'
 import type { AiPreset } from '../src/ai.js'
 import { AUTH_PROFILE_CLIS, cliHome } from '../src/auth-profile.js'
 
@@ -156,11 +156,18 @@ test('scheduled setups start each client pool at the soonest weekly reset, prese
   const a={...claudeA,effort:'xhigh'},b={...a,id:'b',authProfile:'claude2'},c={...a,id:'c',authProfile:'claude3'}
   const execution={sessionId:'00000000-0000-4000-8000-000000000000',preset:a,fallbacks:[b,c,codexA]}
   const at=Date.parse('2026-01-01T00:00:00.000Z'),day=86_400_000,iso=(ms:number)=>new Date(ms).toISOString()
-  // claude3 resets in 1 day; the default login's reset 8 days ago recurs in 6; claude2 never reported one.
-  const health={'claude@claude3':{weekResetAt:iso(at+day)},claude:{weekResetAt:iso(at-8*day)},'codex@codex2':{weekResetAt:iso(at+2*day)}}
+  // claude3 resets in 1 day; the default login's reset 8 days ago recurs in 6; claude2 never ran, so it reports first.
+  const health:SetupHealth={'claude@claude3':{weekResetAt:iso(at+day)},claude:{weekResetAt:iso(at-8*day)},'codex@codex2':{weekResetAt:iso(at+2*day)}}
   const candidates=await setupCandidates(dir,execution,health,at)
   assert.deepEqual(candidates.map(p=>[p.model,quotaScope(p)]),
-    [['opus','claude@claude3'],['opus','claude'],['opus','claude@claude2'],['gpt-6-sol','codex@codex2'],['gpt-6-sol','codex@codex1']])
+    [['opus','claude@claude2'],['opus','claude@claude3'],['opus','claude'],['gpt-6-sol','codex@codex1'],['gpt-6-sol','codex@codex2']])
+  // Once claude2 completed a run without reporting a reset it is not probed again; it goes after the known resets.
+  health['claude@claude2']={lastSuccessAt:iso(at)}
+  assert.deepEqual((await setupCandidates(dir,execution,health,at)).map(quotaScope).slice(0,3),['claude@claude3','claude','claude@claude2'])
+  // A login found unavailable goes last for a day, then is probed again.
+  health['claude@claude2']={unavailableAt:iso(at-day+60_000)}
+  assert.deepEqual((await setupCandidates(dir,execution,health,at)).map(quotaScope).slice(0,3),['claude@claude3','claude','claude@claude2'])
+  assert.deepEqual((await setupCandidates(dir,execution,health,at+60_000)).map(quotaScope)[0],'claude@claude2')
   assert.deepEqual((await setupCandidates(dir,execution)).map(quotaScope),['claude','claude@claude2','claude@claude3','codex@codex1','codex@codex2'],'unknown resets keep registration order')
     const now=Date.parse('2026-01-01T01:00:00.000Z'), resetAt='2026-01-01T02:00:00.000Z'
   const cooling={claude:{resetAt},'claude@claude2':{resetAt}}
@@ -336,7 +343,7 @@ test('revoked-login metadata followed by a quota rejection does not mark work as
   assert.equal(observe({...retry,error_status:null},quota).workBegan,true)
 })
 
-test('unavailable login advances to a saved account and the next occurrence starts on the login with a known weekly reset',async()=>{
+test('unavailable login advances to a saved account and the next occurrence probes an unreported login, not the unavailable one',async()=>{
   const profiles=['claude2','claude3','claude4']
   const fallbacks=[claudeB,...profiles.map((authProfile,i)=>({...claudeA,id:`profile-${i}`,authProfile,effort:'high'}))]
   const weekly={type:'rate_limit_event',rate_limit_info:{status:'allowed',unifiedWindows:{seven_day:{resetsAt:Math.floor(Date.now()/1000)+86_400}}}}
@@ -353,8 +360,9 @@ test('unavailable login advances to a saved account and the next occurrence star
     await until(async()=>['completed','failed'].includes((await f.runs.get(second.id))!.status))
     assert.equal((await f.runs.get(second.id))!.status,'completed')
     assert.notEqual(first.id,second.id)
+    // The default login was found unavailable, so it is not retried first; claude3 has not run yet, so it reports first.
     assert.deepEqual(f.launches.map(l=>[l.authProfile,l.model,l.effort]),[
-      [undefined,'opus','high'],['claude2','opus','high'],['claude2','opus','high']])
+      [undefined,'opus','high'],['claude2','opus','high'],['claude3','opus','high']])
     assert.equal(new Set(f.launches.map(l=>l.sessionId)).size,3)
   }finally{await f.close()}
 })
@@ -430,7 +438,8 @@ test('later tasks start on the login whose weekly window resets soonest and skip
       await f.relay.drainSources()
       await until(async()=>(await f.runs.get(run.id))?.status==='completed')
     }
-    assert.deepEqual(f.launches.map(l=>l.authProfile),[undefined,'claude2','claude2','claude3'])
+    // Task 1 skips the limited default login for claude2. Task 2 probes claude3, which has not reported a reset; task 3 follows claude3's sooner reset.
+    assert.deepEqual(f.launches.map(l=>l.authProfile),[undefined,'claude2','claude3','claude3'])
     assert.ok(f.launches.every(l=>l.model==='opus'&&l.effort==='xhigh'))
     const persisted=await new ControlStore(f.dir,1000).scheduledSetupHealth(owner)
     assert.equal(persisted.claude.resetAt,resetAt)
@@ -438,7 +447,7 @@ test('later tasks start on the login whose weekly window resets soonest and skip
   }finally{await f.close()}
 })
 
-test('a Codex-only task with no reported weekly reset keeps its first account and pools a newly registered one', async () => {
+test('a Codex-only task with no reported weekly reset probes a newly registered account once, then keeps its first account', async () => {
   const f = await fixture('codex-pool', [], [], codexA, { accounts: [['codex','first'], ['claude','another-client']] })
   try {
     assert.equal((await f.done()).status, 'completed')
@@ -449,9 +458,9 @@ test('a Codex-only task with no reported weekly reset keeps its first account an
       await f.relay.drainSources()
       await until(async () => (await f.runs.get(run.id))?.status === 'completed')
     }
-    // No weekly reset is known, so work stays on the first login until its limit.
+    // The new login runs once. It completes without reporting a reset, so work returns to the first login.
     assert.deepEqual(f.launches.map(l => [l.cli, l.model, l.authProfile]),
-      ['first','first','first'].map(account => ['codex','gpt-6-sol',account]))
+      ['first','second','first'].map(account => ['codex','gpt-6-sol',account]))
     assert.deepEqual((await setupCandidates(f.dir, saved!.execution!)).map(quotaScope), ['codex@first','codex@second'])
   } finally { await f.close() }
 })

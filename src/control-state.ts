@@ -527,13 +527,15 @@ export class ControlStore {
       if (Number.isFinite(weekly)) health.weekResetAt = new Date(weekly).toISOString()
       if (attempt.outcome === 'completed') {
         health.lastSuccessAt = new Date(now).toISOString()
+        delete health.unavailableAt
         // An older concurrent run's success cannot erase a future quota reset.
         if (!(quotaBlockedUntil(health) > now)) {
           delete health.resetAt; delete health.retryAt; delete health.quotaFailures
         }
       } else {
         delete health.lastSuccessAt
-        if (attempt.category !== 'login-unavailable') {
+        if (attempt.category === 'login-unavailable') health.unavailableAt = new Date(now).toISOString()
+        else {
           if (attempt.category?.startsWith('credits-required')) health.manualRetry = true
           else if (Date.parse(attempt.resetAt ?? '') > now) {
             if (Date.parse(attempt.resetAt!) > (Date.parse(health.resetAt ?? '') || 0)) health.resetAt = new Date(attempt.resetAt!).toISOString()
