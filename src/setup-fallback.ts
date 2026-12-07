@@ -70,7 +70,7 @@ export const continuationLine = (runId: string, attempts: SetupAttempt[]): strin
   return limited.length ? `[run ${runId} continues: ${limited.map(a => `${presetLabel(a.preset)} began work in native session ${a.sessionId} and stopped at its usage limit${a.resetAt ? ` (resets ${a.resetAt})` : ''}`).join('; ')}. That work may be partly applied.]` : undefined
 }
 
-export type SetupHealth = Record<string, { lastSuccessAt?: string; resetAt?: string; retryAt?: string; weekResetAt?: string; quotaFailures?: number; manualRetry?: true }>
+export type SetupHealth = Record<string, { lastSuccessAt?: string; unavailableAt?: string; resetAt?: string; retryAt?: string; weekResetAt?: string; quotaFailures?: number; manualRetry?: true }>
 export type QuotaWait = { retryAt?: string }
 export const quotaBlockedUntil = (health: SetupHealth[string] = {}): number => health.manualRetry ? Infinity :
   Math.max(Date.parse(health.resetAt ?? '') || 0, Date.parse(health.retryAt ?? '') || 0)
@@ -86,7 +86,7 @@ export const quotaCategory = (category?: string): boolean =>
 export const validSetupHealth = (value: unknown): value is SetupHealth => Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
   Object.entries(value).every(([scope, health]) => /^[a-z][a-zA-Z0-9@_./:-]{0,199}$/.test(scope) && health && typeof health === 'object' && !Array.isArray(health) &&
     Object.entries(health).every(([key, at]) => key === 'quotaFailures' ? Number.isInteger(at) && Number(at) >= 0 && Number(at) <= 4 :
-      key === 'manualRetry' ? at === true : ['lastSuccessAt', 'resetAt', 'retryAt', 'weekResetAt'].includes(key) && typeof at === 'string' &&
+      key === 'manualRetry' ? at === true : ['lastSuccessAt', 'unavailableAt', 'resetAt', 'retryAt', 'weekResetAt'].includes(key) && typeof at === 'string' &&
       Number.isFinite(Date.parse(at)) && new Date(at).toISOString() === at)))
 
 export const usesAccountPool = (preset: AiPreset): boolean => AUTH_PROFILE_CLIS.includes(preset.cli) && !preset.provider
@@ -103,16 +103,19 @@ export const scheduledSetups = (execution: ExecutionChoice): AiPreset[] => {
 }
 
 // A login's next weekly reset: a reported reset that has passed recurs every
-// seven days; a login that never reported one is unknown.
+// seven days. A login that never reported one is probed first, so its first run
+// reports it; one that completed a run without reporting, or was last found
+// unavailable, is not probed again.
 const WEEK_MS = 7 * 86_400_000
 export const nextWeekReset = (health: SetupHealth[string] = {}, now = Date.now()): number => {
   const at = Date.parse(health.weekResetAt ?? '')
-  if (!Number.isFinite(at)) return Infinity
+  if (!Number.isFinite(at)) return health.lastSuccessAt || health.unavailableAt ? Infinity : -Infinity
   return at > now ? at : at + (Math.floor((now - at) / WEEK_MS) + 1) * WEEK_MS
 }
 
 // Each client pool starts with the login whose weekly window resets soonest,
-// so the quota that expires first is spent first; unknown resets go last.
+// so the quota that expires first is spent first. A login that has not reported
+// a reset goes first, so each reports once before the order is by reset.
 export const setupCandidates = async (controlDir: string, execution: ExecutionChoice, health: SetupHealth = {}, now = Date.now()): Promise<AiPreset[]> => {
   const homes = await accountHomes(controlDir)
   return scheduledSetups(execution).flatMap(preset => {
