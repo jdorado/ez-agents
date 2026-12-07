@@ -104,12 +104,12 @@ export const scheduledSetups = (execution: ExecutionChoice): AiPreset[] => {
 
 // A login's next weekly reset: a reported reset that has passed recurs every
 // seven days. A login that never reported one is probed first, so its first run
-// reports it; one that completed a run without reporting, or was last found
-// unavailable, is not probed again.
-const WEEK_MS = 7 * 86_400_000
+// reports it; one that completed a run without reporting is not probed again,
+// and one found unavailable is probed again a day later (it may be signed in again).
+const DAY_MS = 86_400_000, WEEK_MS = 7 * DAY_MS
 export const nextWeekReset = (health: SetupHealth[string] = {}, now = Date.now()): number => {
   const at = Date.parse(health.weekResetAt ?? '')
-  if (!Number.isFinite(at)) return health.lastSuccessAt || health.unavailableAt ? Infinity : -Infinity
+  if (!Number.isFinite(at)) return health.lastSuccessAt || now - Date.parse(health.unavailableAt ?? '') < DAY_MS ? Infinity : -Infinity
   return at > now ? at : at + (Math.floor((now - at) / WEEK_MS) + 1) * WEEK_MS
 }
 

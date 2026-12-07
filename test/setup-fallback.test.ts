@@ -164,6 +164,10 @@ test('scheduled setups start each client pool at the soonest weekly reset, prese
   // Once claude2 completed a run without reporting a reset it is not probed again; it goes after the known resets.
   health['claude@claude2']={lastSuccessAt:iso(at)}
   assert.deepEqual((await setupCandidates(dir,execution,health,at)).map(quotaScope).slice(0,3),['claude@claude3','claude','claude@claude2'])
+  // A login found unavailable goes last for a day, then is probed again.
+  health['claude@claude2']={unavailableAt:iso(at-day+60_000)}
+  assert.deepEqual((await setupCandidates(dir,execution,health,at)).map(quotaScope).slice(0,3),['claude@claude3','claude','claude@claude2'])
+  assert.deepEqual((await setupCandidates(dir,execution,health,at+60_000)).map(quotaScope)[0],'claude@claude2')
   assert.deepEqual((await setupCandidates(dir,execution)).map(quotaScope),['claude','claude@claude2','claude@claude3','codex@codex1','codex@codex2'],'unknown resets keep registration order')
     const now=Date.parse('2026-01-01T01:00:00.000Z'), resetAt='2026-01-01T02:00:00.000Z'
   const cooling={claude:{resetAt},'claude@claude2':{resetAt}}

@@ -2,7 +2,7 @@
 
 ## 0.93.0
 
-- A login that has not reported its weekly reset now runs first, so each pooled login reports once and the order then follows the resets. In 0.92.0 an unreported login sorted last, so the first login to report (the default one) always went first and the others never ran, never reported and were never considered. A login that completed a run without reporting a reset (an older client, or a Codex window it does not report), or whose last attempt found it unavailable (`setupHealth` `unavailableAt`, cleared by its next success), goes last instead, so it cannot hold the first place. Quota-blocked logins are still skipped.
+- A login that has not reported its weekly reset now runs first, so each pooled login reports once and the order then follows the resets. In 0.92.0 an unreported login sorted last, so the first login to report (the default one) always went first and the others never ran, never reported and were never considered. A login that completed a run without reporting a reset (an older client, or a Codex window it does not report), goes last instead, so it cannot hold the first place. A login found unavailable (`setupHealth` `unavailableAt`, cleared by its next success) goes last for a day, then is probed again in case it was signed in again. Quota-blocked logins are still skipped.
 
 ## 0.92.0
 
