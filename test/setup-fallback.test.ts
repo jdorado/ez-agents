@@ -161,9 +161,11 @@ test('scheduled setups start each client pool at the soonest weekly reset, prese
   const candidates=await setupCandidates(dir,execution,health,at)
   assert.deepEqual(candidates.map(p=>[p.model,quotaScope(p)]),
     [['opus','claude@claude2'],['opus','claude@claude3'],['opus','claude'],['gpt-6-sol','codex@codex1'],['gpt-6-sol','codex@codex2']])
-  // Once claude2 completed a run without reporting a reset it is not probed again; it goes after the known resets.
+  // A run that completed without reporting a reset holds claude2 last for a day; an older success (before resets were recorded) does not.
   health['claude@claude2']={lastSuccessAt:iso(at)}
   assert.deepEqual((await setupCandidates(dir,execution,health,at)).map(quotaScope).slice(0,3),['claude@claude3','claude','claude@claude2'])
+  health['claude@claude2']={lastSuccessAt:iso(at-2*day)}
+  assert.equal((await setupCandidates(dir,execution,health,at)).map(quotaScope)[0],'claude@claude2')
   // A login found unavailable goes last for a day, then is probed again.
   health['claude@claude2']={unavailableAt:iso(at-day+60_000)}
   assert.deepEqual((await setupCandidates(dir,execution,health,at)).map(quotaScope).slice(0,3),['claude@claude3','claude','claude@claude2'])
