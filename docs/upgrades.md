@@ -269,8 +269,9 @@ unchanged effective deployment layout. The reviewed beta.34 runtime migration
 allows the optional empty `EZ_ISOLATION` passthrough and a changed purpose-file
 fallback when the deployment already binds `EZ_AGENT_PURPOSE_FILE`; the job
 receipt records that migration. Plugins may add command routes to existing
-services; existing routes and all services, privileges, volumes and other
-deployment configuration must remain unchanged. Incompatible changes fail
+services or remove routes (the removed alias leaves the registry); a kept route
+and all services, privileges, volumes and other deployment configuration must
+remain unchanged. Incompatible changes fail
 before replacement, even for an explicit candidate, and need a separately
 reviewed migration rather than an override flag. Release authors must truthfully
 declare schema compatibility. Code rollback **does not rewind private state**,

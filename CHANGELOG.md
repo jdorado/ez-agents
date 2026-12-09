@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.95.0
+
+- A plugin update may remove a command. The updater accepted only added command routes, so a release that dropped one (Quarre's plugin removing `quarre-advice`) was refused with "Deployment permissions/layout changed; a separately reviewed migration is required" although a removal only narrows what the plugin can run. Services, volumes, privileges and every kept route must still be unchanged, and the removed alias is deleted from the registry when the update applies (rollback restores it).
+
 ## 0.94.0
 
 - A login that completed a run without reporting its weekly reset goes last for a day, then is probed again, like a login found unavailable. In 0.93.0 it went last for good, so a login whose only success predates 0.92.0 (no reset recorded then) was still never used: after the 0.93.0 update Quarre's second login had a 2026-12-05 success and no reset, so every run kept starting on the default login.

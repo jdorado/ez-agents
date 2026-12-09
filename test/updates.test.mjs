@@ -588,6 +588,19 @@ test('plugin updates register additive command routes on an unchanged deployment
  const dispatch=await prepareCommand(f.home,'query',[]);assert.deepEqual(dispatch.argv.slice(-4),['node','sample','/app/bin/example.mjs','query']);
  assert(r.calls.some(call=>call.includes('up')));
 });
+test('plugin updates may remove a command route and drop its alias',async t=>{
+ const f=await fixture(t,'plugin'),reg=await read(path.join(f.home,'registry.json')),record=reg.plugins.sample;
+ record.manifest.commands.extra={executable:'bin/example.mjs',args:[]};record.deployment.commands.extra={service:'sample',argv:['node','/app/bin/example.mjs','extra']};
+ reg.commands.extra='sample';await atomic(path.join(f.home,'registry.json'),reg);
+ assert.equal((await eligibility(f.home,'sample',f.source,false)).pkg.version,'0.1.1');
+ const job=await queued(f),r=runtime(f);assert.equal((await perform(f.home,job,r)).status,'completed');
+ const after=await read(path.join(f.home,'registry.json'));assert.equal(after.commands.extra,undefined);assert.equal(after.commands.sample,'sample');
+ await assert.rejects(prepareCommand(f.home,'extra',[]),/Unknown or unavailable/);
+ // A removal next to a changed service is still a layout change.
+ const d=await read(path.join(f.source,'ez-deployment.json'));d.services.sample.volumes.other='/more';await atomic(path.join(f.source,'ez-deployment.json'),d);
+ reg.commands.extra='sample';await atomic(path.join(f.home,'registry.json'),reg);
+ await assert.rejects(eligibility(f.home,'sample',f.source,false),/layout changed/);
+});
 test('isolated plugin replacement preserves the live broker and verifies activation and rollback',async t=>{
  const f=await fixture(t,'plugin');
  await fs.appendFile(path.join(f.config.deploymentDir,'docker.env'),'EZ_EXECUTOR_TRANSPORT=local\n');
