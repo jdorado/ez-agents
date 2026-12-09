@@ -268,6 +268,7 @@ export async function perform(home,job,hooks) {
           await atomic(old.compose,await compose(config,candidate,secrets,home));
           if(running)await run('docker',[...pluginArgs(candidate),'up','-d','--wait','--wait-timeout','90','--no-build']);
           r.plugins[job.target]=candidate;
+          for(const [alias,owner] of Object.entries(r.commands))if(owner===job.target&&!candidate.manifest.commands[alias])delete r.commands[alias];
           for(const alias of Object.keys(candidate.manifest.commands))r.commands[alias]=job.target;
           await atomic(path.join(home,'registry.json'),r);
           job.brokerReadiness=hooks.refreshPluginBroker?await refreshBroker(config,run):await verifyBroker(config,run);
