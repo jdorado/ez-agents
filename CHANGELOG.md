@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.96.0
+
+- `ezenciel-agents-message --help` now says the caller's shell expands `--text` before the tool receives it, so text containing `$` or backticks goes through `--text-file` or single quotes. Agents passed amounts like `$4.5k` in double quotes and the owner received `.5k`: the shell had replaced `$4` with nothing, and the help did not say so.
+
 ## 0.95.0
 
 - A plugin update may remove a command. The updater accepted only added command routes, so a release that dropped one (Quarre's plugin removing `quarre-advice`) was refused with "Deployment permissions/layout changed; a separately reviewed migration is required" although a removal only narrows what the plugin can run. Services, volumes, privileges and every kept route must still be unchanged, and the removed alias is deleted from the registry when the update applies (rollback restores it).
