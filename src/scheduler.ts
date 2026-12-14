@@ -350,7 +350,7 @@ export class Scheduler {
         ...(s.delivery ? {delivery:s.delivery} : {chatId:s.owner.telegramChatId,telegramUserId:s.owner.telegramUserId,telegramEpoch:s.owner.telegramLinkedAt ?? s.owner.pairedAt}),
         texts:runTexts(s,dueAt),...(s.script ? {script:await scriptRef(this.controlDir,s,owner)} : {execution:{...s.execution!,sessionId:randomUUID()}}),
         scheduled:{id:s.id,revision:s.revision,dueAt,pairedAt:s.owner.pairedAt,...(s.originRunId ? {originRunId:s.originRunId} : {})}},current.overlap ?? 1)
-      if(checked) await atomic(checked.cursor,{...checked.previous,preflight:checked.receipt})
+      if(checked) await atomic(checked.cursor,{...checked.previous,preflight:{...checked.receipt,runId}})
       return run
     })
   }
@@ -385,7 +385,10 @@ export class Scheduler {
           try {
             const checked=await this.preflight(s.id,s.revision,now)
             preflight=checked.receipt
-            if(!checked.admitted) {await atomic(cursor,{next:future,preflight});continue}
+            if(!checked.admitted) {
+              // An unchanged fingerprint was taken by the run the previous receipt names.
+              const taken=s.preflight.on==='changed' && checked.previous.preflight?.fingerprint===preflight.fingerprint ? checked.previous.preflight.runId : undefined
+              await atomic(cursor,{next:future,preflight:taken ? {...preflight,runId:taken} : preflight});continue}
             // An overlapping occurrence starts only for work the running ones have not taken. Keep the
             // previous receipt so a 'changed' preflight still admits this work once they finish.
             if(active > 0 && checked.receipt.count <= active) {await atomic(cursor,{next:future,...(checked.previous.preflight ? {preflight:checked.previous.preflight} : {})});continue}
@@ -405,13 +408,14 @@ export class Scheduler {
           const latest = await this.get(s.id)
           if (latest.revision !== s.revision || !latest.enabled) continue
           const dueAt = new Date(next).toISOString()
-          await runs.create({id:scheduledRunId(s,next),
+          const runId=scheduledRunId(s,next)
+          await runs.create({id:runId,
             ownerId:ownerId(owner),ownerEpoch:ownerEpoch(owner),
             ...(s.delivery ? {delivery:s.delivery} : {chatId:s.owner.telegramChatId,telegramUserId:s.owner.telegramUserId,telegramEpoch:s.owner.telegramLinkedAt ?? s.owner.pairedAt}),
             texts:runTexts(s,dueAt),...(s.script ? {script:await scriptRef(this.controlDir,s,owner)} : {execution:s.execution}),
             scheduled:{id:s.id,revision:s.revision,dueAt,pairedAt:s.owner.pairedAt,...(s.originRunId?{originRunId:s.originRunId}:{})}},latest.overlap ?? 1)
           // A restart between run creation and this cursor write sees the same occurrence ID.
-          await atomic(cursor,{next:future,...(preflight ? {preflight} : {})})
+          await atomic(cursor,{next:future,...(preflight ? {preflight:{...preflight,runId}} : {})})
         } finally { await release() }
       } catch (error) { console.error('Schedule dispatch failed',s.id,error instanceof Error ? error.message : 'Unknown error') }
     }

@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { callLocalSocket } from './delivery-socket-client.mjs'
 
 export type Preflight = {on: 'eligible' | 'changed'; checks: {alias: string; args: string[]}[]}
-export type PreflightReceipt = {eligible: boolean; fingerprint: string; observedAt: string; count: number}
+export type PreflightReceipt = {eligible: boolean; fingerprint: string; observedAt: string; count: number; runId?: string}
 export function validPreflight(v: unknown): v is Preflight {
  const p=v as Preflight
  return Boolean(p && !Array.isArray(p) && Object.keys(p).every(k=>['on','checks'].includes(k)) && ['eligible','changed'].includes(p.on) &&
