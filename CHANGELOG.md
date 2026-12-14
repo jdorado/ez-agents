@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.98.0
+
+- The scheduler checks due schedules side by side, up to 8 at a time. Each schedule's preflight calls a plugin and takes seconds; one after another, every schedule waited for all the others, so with 37 schedules each was checked about every 2 minutes whatever its trigger. A task with `--overlap` started one run per pass and never reached its limit. On the Quarre box, Outreach went from 28 to 59 leads an hour, and every call line is checked once a minute. One schedule's dispatch failure no longer ends the tick for the others.
+
 ## 0.97.0
 
 - `ezenciel-agents-schedule show` reports which run took the current preflight fingerprint: `preflightReceipt.runId` is set when a tick or manual trigger creates the run and is carried forward while an `on:"changed"` fingerprint stays unchanged; it is absent when no run has taken the fingerprint. Before, the receipt could not tell "already taken by an earlier run" from "admitted but no run created", so a monitoring agent that read `eligible: true` with no new run reported a dropped wake. `schedule --help` describes the field.
