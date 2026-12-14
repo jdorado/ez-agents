@@ -386,7 +386,7 @@ test('a tick checks due schedules side by side, a bounded number at a time',asyn
  const f=await fixture(t), start=new Date(f.now).toISOString()
  let inFlight=0, most=0
  const scheduler=new Scheduler(f.dir,async()=>{
-  most=Math.max(most,++inFlight); await new Promise(r=>setTimeout(r,50)); inFlight--
+  most=Math.max(most,++inFlight); await new Promise(r=>setTimeout(r,200)); inFlight--
   return {eligible:true,fingerprint:'a'.repeat(64),observedAt:new Date().toISOString(),count:1}
  })
  for(let i=0;i<12;i++)await scheduler.save({...f.input,id:`task-${i}`,preflight:{on:'eligible',checks:[{alias:'work',args:[]}]},trigger:{everySeconds:60,start}})

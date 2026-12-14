@@ -364,7 +364,9 @@ export class Scheduler {
   async tick(owner: Schedule['owner'], runs: RunStore, now = Date.now()) {
     const queue = await this.list()
     await Promise.all(Array.from({length: Math.min(TICK_CONCURRENCY, queue.length)}, async () => {
+      // One schedule's failure is its own: the others finish and the tick settles after all of them.
       for (let s = queue.shift(); s; s = queue.shift()) await this.dispatch(s, owner, runs, now)
+        .catch(error => console.error('Schedule dispatch failed', s!.id, error instanceof Error ? error.message : 'Unknown error'))
     }))
   }
   private async dispatch(s: Schedule, owner: Schedule['owner'], runs: RunStore, now: number) {
