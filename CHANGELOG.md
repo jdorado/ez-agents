@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.97.0
+
+- `ezenciel-agents-schedule show` reports which run took the current preflight fingerprint: `preflightReceipt.runId` is set when a tick or manual trigger creates the run and is carried forward while an `on:"changed"` fingerprint stays unchanged; it is absent when no run has taken the fingerprint. Before, the receipt could not tell "already taken by an earlier run" from "admitted but no run created", so a monitoring agent that read `eligible: true` with no new run reported a dropped wake. `schedule --help` describes the field.
+
 ## 0.96.0
 
 - `ezenciel-agents-message --help` now says the caller's shell expands `--text` before the tool receives it, so text containing `$` or backticks goes through `--text-file` or single quotes. Agents passed amounts like `$4.5k` in double quotes and the owner received `.5k`: the shell had replaced `$4` with nothing, and the help did not say so.
