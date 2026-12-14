@@ -106,6 +106,7 @@ An overlapping task is usually busy, so edit it with --stage. --overlap applies 
 --defer-while-foreground holds a due occurrence while an owner chat or application turn is queued or running; it stays
 due and starts on the first tick after that turn ends, so nothing is skipped. Manual trigger does not wait.
 --no-defer-while-foreground turns it off; edit keeps the saved choice otherwise.
+show reports preflightReceipt; with on:"changed" a run starts only when the fingerprint differs from the last observation, and runId names the run that took the current fingerprint (absent = no run has taken it).
 Pause/remove affect future work; cancel stops a particular run.
 Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/weekday OR semantics.`);return}
   const config=loadControlConfig()
