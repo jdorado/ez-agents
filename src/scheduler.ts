@@ -77,6 +77,9 @@ const atomic = async (file: string, value: unknown, exclusive = false) => {
   } finally { await rm(tmp,{force:true}) }
 }
 export const MAX_OVERLAP = 20
+// Plugin preflights one tick runs at once: enough that a slow one holds nobody back, few enough not
+// to start every plugin container on the host in the same second.
+export const TICK_CONCURRENCY = 8
 const validOverlap = (n: unknown) => n === undefined || (Number.isSafeInteger(n) && (n as number) >= 2 && (n as number) <= MAX_OVERLAP)
 const validContinuing = (ids: unknown) => ids === undefined ||
   (Array.isArray(ids) && ids.length > 0 && ids.length <= 100 && ids.every(id => typeof id === 'string' && /^[a-zA-Z0-9_-]+$/.test(id)))
@@ -354,70 +357,78 @@ export class Scheduler {
       return run
     })
   }
+  // A schedule's preflight calls a plugin and takes seconds. Checked one after another, every
+  // schedule waited for all the others: 37 schedules at ~3.5 s each were looked at every ~2 min,
+  // whatever their triggers. Schedules are independent (own cursor, lock and runs), so a tick
+  // checks TICK_CONCURRENCY of them at once.
   async tick(owner: Schedule['owner'], runs: RunStore, now = Date.now()) {
-    for (const s of await this.list()) {
-      if (!s.enabled || !sameOwner(s.owner, owner)) continue
-      if (s.delivery) {
-        const binding = (await new ApplicationBindings(this.controlDir).list()).find(b => b.bindingId === s.delivery!.bindingId)
-        if (!binding || !sameOwner(binding.owner, owner)) continue
-      } else if (!owner.telegramChatId || owner.telegramChatId !== s.owner.telegramChatId || owner.telegramUserId !== s.owner.telegramUserId || (owner.telegramLinkedAt ?? owner.pairedAt) !== (s.owner.telegramLinkedAt ?? s.owner.pairedAt)) continue
-      const cursor = join(this.dir,`${s.id}.${s.revision}.cursor`)
-      try {
-        const next = await this.pendingOccurrence(s)
-        if (next === null || next > now) continue
-        if (!s.script) assertScheduledModel(s.execution!.preset.model)
-        // Up to `overlap` occurrences at a time (default one). A failed reviewer stops this
-        // revision just like interrupted work: retain its receipt until an explicit schedule edit.
-        const all = await runs.list(), own = all.filter(r => r.scheduled?.id === s.id)
-        const active = own.filter(inFlight).length
-        if (active >= (s.overlap ?? 1) || own.some(r => holdsSchedule(s, r))) continue
-        // Waiting leaves the cursor untouched, so the occurrence is still due on the next tick.
-        if (s.deferWhileForeground && foregroundInFlight(owner, all).length) continue
-        const future = nextOccurrence(s.trigger,now)
-        if (s.when === 'unreviewed-failures' && !(await runs.list()).some(r => needsFailureReview(r) && ownsRun(owner, r) && (!r.scheduled || r.scheduled.pairedAt === owner.pairedAt))) {
-          await atomic(cursor,{next:future}); continue
-        }
-        let preflight: PreflightReceipt | undefined
-        if(s.preflight) {
-          // A failed preflight looks again at its saved time, not every tick.
-          const retryAt = await readFile(cursor,'utf8').then(v => JSON.parse(v).retryAt, () => undefined)
-          if (Number.isFinite(retryAt) && retryAt > now) continue
-          try {
-            const checked=await this.preflight(s.id,s.revision,now)
-            preflight=checked.receipt
-            if(!checked.admitted) {
-              // An unchanged fingerprint was taken by the run the previous receipt names.
-              const taken=s.preflight.on==='changed' && checked.previous.preflight?.fingerprint===preflight.fingerprint ? checked.previous.preflight.runId : undefined
-              await atomic(cursor,{next:future,preflight:taken ? {...preflight,runId:taken} : preflight});continue}
-            // An overlapping occurrence starts only for work the running ones have not taken. Keep the
-            // previous receipt so a 'changed' preflight still admits this work once they finish.
-            if(active > 0 && checked.receipt.count <= active) {await atomic(cursor,{next:future,...(checked.previous.preflight ? {preflight:checked.previous.preflight} : {})});continue}
-          } catch (error) {console.error('Schedule preflight unavailable',s.id,error instanceof Error ? error.message : 'Unknown error');
-            // An update or broker rebind holds admission and recreates the broker the
-            // preflight was asking: keep this occurrence due so a later tick retries it.
-            if(await stat(join(this.controlDir,'upgrade-pause.json')).then(()=>true,()=>false))continue;const prior=await readFile(cursor,'utf8').then(v=>JSON.parse(v)).catch(e=>{if(e.code==='ENOENT')return {};throw e})
-            // A transient failure (broker or plugin down, timeout) keeps this occurrence due for a
-            // few minutes, looking again each minute; past that, or once a newer one is due, it is skipped.
-            const unavailable={...prior.preflight,state:'unavailable',observedAt:new Date().toISOString()},retryAt=now+60000
-            await atomic(cursor,retryAt<next!+300000&&(nextOccurrence(s.trigger,next!)??Infinity)>retryAt?{next,retryAt,preflight:unavailable}:{next:future,preflight:unavailable});continue}
-        }
-        // An edit or another dispatcher holds this task; a later tick retries.
-        const release = await this.lock(s.id, false)
-        if (!release) continue
+    const queue = await this.list()
+    await Promise.all(Array.from({length: Math.min(TICK_CONCURRENCY, queue.length)}, async () => {
+      for (let s = queue.shift(); s; s = queue.shift()) await this.dispatch(s, owner, runs, now)
+    }))
+  }
+  private async dispatch(s: Schedule, owner: Schedule['owner'], runs: RunStore, now: number) {
+    if (!s.enabled || !sameOwner(s.owner, owner)) return
+    if (s.delivery) {
+      const binding = (await new ApplicationBindings(this.controlDir).list()).find(b => b.bindingId === s.delivery!.bindingId)
+      if (!binding || !sameOwner(binding.owner, owner)) return
+    } else if (!owner.telegramChatId || owner.telegramChatId !== s.owner.telegramChatId || owner.telegramUserId !== s.owner.telegramUserId || (owner.telegramLinkedAt ?? owner.pairedAt) !== (s.owner.telegramLinkedAt ?? s.owner.pairedAt)) return
+    const cursor = join(this.dir,`${s.id}.${s.revision}.cursor`)
+    try {
+      const next = await this.pendingOccurrence(s)
+      if (next === null || next > now) return
+      if (!s.script) assertScheduledModel(s.execution!.preset.model)
+      // Up to `overlap` occurrences at a time (default one). A failed reviewer stops this
+      // revision just like interrupted work: retain its receipt until an explicit schedule edit.
+      const all = await runs.list(), own = all.filter(r => r.scheduled?.id === s.id)
+      const active = own.filter(inFlight).length
+      if (active >= (s.overlap ?? 1) || own.some(r => holdsSchedule(s, r))) return
+      // Waiting leaves the cursor untouched, so the occurrence is still due on the next tick.
+      if (s.deferWhileForeground && foregroundInFlight(owner, all).length) return
+      const future = nextOccurrence(s.trigger,now)
+      if (s.when === 'unreviewed-failures' && !(await runs.list()).some(r => needsFailureReview(r) && ownsRun(owner, r) && (!r.scheduled || r.scheduled.pairedAt === owner.pairedAt))) {
+        await atomic(cursor,{next:future}); return
+      }
+      let preflight: PreflightReceipt | undefined
+      if(s.preflight) {
+        // A failed preflight looks again at its saved time, not every tick.
+        const retryAt = await readFile(cursor,'utf8').then(v => JSON.parse(v).retryAt, () => undefined)
+        if (Number.isFinite(retryAt) && retryAt > now) return
         try {
-          const latest = await this.get(s.id)
-          if (latest.revision !== s.revision || !latest.enabled) continue
-          const dueAt = new Date(next).toISOString()
-          const runId=scheduledRunId(s,next)
-          await runs.create({id:runId,
-            ownerId:ownerId(owner),ownerEpoch:ownerEpoch(owner),
-            ...(s.delivery ? {delivery:s.delivery} : {chatId:s.owner.telegramChatId,telegramUserId:s.owner.telegramUserId,telegramEpoch:s.owner.telegramLinkedAt ?? s.owner.pairedAt}),
-            texts:runTexts(s,dueAt),...(s.script ? {script:await scriptRef(this.controlDir,s,owner)} : {execution:s.execution}),
-            scheduled:{id:s.id,revision:s.revision,dueAt,pairedAt:s.owner.pairedAt,...(s.originRunId?{originRunId:s.originRunId}:{})}},latest.overlap ?? 1)
-          // A restart between run creation and this cursor write sees the same occurrence ID.
-          await atomic(cursor,{next:future,...(preflight ? {preflight:{...preflight,runId}} : {})})
-        } finally { await release() }
-      } catch (error) { console.error('Schedule dispatch failed',s.id,error instanceof Error ? error.message : 'Unknown error') }
-    }
+          const checked=await this.preflight(s.id,s.revision,now)
+          preflight=checked.receipt
+          if(!checked.admitted) {
+            // An unchanged fingerprint was taken by the run the previous receipt names.
+            const taken=s.preflight.on==='changed' && checked.previous.preflight?.fingerprint===preflight.fingerprint ? checked.previous.preflight.runId : undefined
+            await atomic(cursor,{next:future,preflight:taken ? {...preflight,runId:taken} : preflight});return}
+          // An overlapping occurrence starts only for work the running ones have not taken. Keep the
+          // previous receipt so a 'changed' preflight still admits this work once they finish.
+          if(active > 0 && checked.receipt.count <= active) {await atomic(cursor,{next:future,...(checked.previous.preflight ? {preflight:checked.previous.preflight} : {})});return}
+        } catch (error) {console.error('Schedule preflight unavailable',s.id,error instanceof Error ? error.message : 'Unknown error');
+          // An update or broker rebind holds admission and recreates the broker the
+          // preflight was asking: keep this occurrence due so a later tick retries it.
+          if(await stat(join(this.controlDir,'upgrade-pause.json')).then(()=>true,()=>false))return;const prior=await readFile(cursor,'utf8').then(v=>JSON.parse(v)).catch(e=>{if(e.code==='ENOENT')return {};throw e})
+          // A transient failure (broker or plugin down, timeout) keeps this occurrence due for a
+          // few minutes, looking again each minute; past that, or once a newer one is due, it is skipped.
+          const unavailable={...prior.preflight,state:'unavailable',observedAt:new Date().toISOString()},retryAt=now+60000
+          await atomic(cursor,retryAt<next!+300000&&(nextOccurrence(s.trigger,next!)??Infinity)>retryAt?{next,retryAt,preflight:unavailable}:{next:future,preflight:unavailable});return}
+      }
+      // An edit or another dispatcher holds this task; a later tick retries.
+      const release = await this.lock(s.id, false)
+      if (!release) return
+      try {
+        const latest = await this.get(s.id)
+        if (latest.revision !== s.revision || !latest.enabled) return
+        const dueAt = new Date(next).toISOString()
+        const runId=scheduledRunId(s,next)
+        await runs.create({id:runId,
+          ownerId:ownerId(owner),ownerEpoch:ownerEpoch(owner),
+          ...(s.delivery ? {delivery:s.delivery} : {chatId:s.owner.telegramChatId,telegramUserId:s.owner.telegramUserId,telegramEpoch:s.owner.telegramLinkedAt ?? s.owner.pairedAt}),
+          texts:runTexts(s,dueAt),...(s.script ? {script:await scriptRef(this.controlDir,s,owner)} : {execution:s.execution}),
+          scheduled:{id:s.id,revision:s.revision,dueAt,pairedAt:s.owner.pairedAt,...(s.originRunId?{originRunId:s.originRunId}:{})}},latest.overlap ?? 1)
+        // A restart between run creation and this cursor write sees the same occurrence ID.
+        await atomic(cursor,{next:future,...(preflight ? {preflight:{...preflight,runId}} : {})})
+      } finally { await release() }
+    } catch (error) { console.error('Schedule dispatch failed',s.id,error instanceof Error ? error.message : 'Unknown error') }
   }
 }

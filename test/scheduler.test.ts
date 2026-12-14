@@ -4,7 +4,7 @@ import { mkdtemp, rm, writeFile, readFile, stat, readdir, utimes } from 'node:fs
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { randomUUID } from 'node:crypto'
-import { Scheduler, scheduledRunId } from '../src/scheduler.js'
+import { Scheduler, scheduledRunId, TICK_CONCURRENCY } from '../src/scheduler.js'
 import { RunStore } from '../src/runs.js'
 import { nextOccurrence, validateTrigger, type Trigger } from '../src/schedule-time.js'
 
@@ -381,4 +381,17 @@ test('a changed-preflight receipt names the run that took its fingerprint',async
  await at('c'.repeat(64)).tick(f.owner,f.runs,f.now+120000)
  const second=(await f.runs.list()).find(r=>r.id!==first.id)!
  assert.equal((await f.scheduler.preflightReceipt(s)).runId,second.id)
+})
+test('a tick checks due schedules side by side, a bounded number at a time',async t=>{
+ const f=await fixture(t), start=new Date(f.now).toISOString()
+ let inFlight=0, most=0
+ const scheduler=new Scheduler(f.dir,async()=>{
+  most=Math.max(most,++inFlight); await new Promise(r=>setTimeout(r,50)); inFlight--
+  return {eligible:true,fingerprint:'a'.repeat(64),observedAt:new Date().toISOString(),count:1}
+ })
+ for(let i=0;i<12;i++)await scheduler.save({...f.input,id:`task-${i}`,preflight:{on:'eligible',checks:[{alias:'work',args:[]}]},trigger:{everySeconds:60,start}})
+ await scheduler.tick(f.owner,f.runs,f.now)
+ // One slow preflight no longer holds every other schedule back, and the plugins are not all called at once.
+ assert.equal(most,TICK_CONCURRENCY)
+ assert.equal((await f.runs.list()).length,12)
 })
