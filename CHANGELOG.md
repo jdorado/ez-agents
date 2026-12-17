@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.99.0
+
+- Claude's model list and usage limits come from its own control protocol instead of scraped `--help` and `/usage` text. `haiku` and the full model names are selectable, each with its own effort levels, and `/usage` shows the 5h and weekly limits again on current Claude versions, with the time left to each reset. A read catalog is reused for ten minutes.
+- A fallback chain advances when Antigravity refuses a run before any work, when Codex reports a model that no longer exists, and when a Codex API-key, project or organization spend limit is reached. Claude's `keep_alive` lines no longer count as work. Antigravity reports no typed quota reason, so a limit it reaches after work began still stops the chain.
+- The relay image moves to Claude Code 2.1.341, Antigravity 1.5.32, OpenCode 1.19.6 and Pi 1.9.0, and arm64 images (an Apple silicon host) now include Antigravity.
+
 ## 0.98.0
 
 - The scheduler checks due schedules side by side, up to 8 at a time. Each schedule's preflight calls a plugin and takes seconds; one after another, every schedule waited for all the others, so with 37 schedules each was checked about every 2 minutes whatever its trigger. A task with `--overlap` started one run per pass and never reached its limit. On the Quarre box, Outreach went from 28 to 59 leads an hour, and every call line is checked once a minute. One schedule's dispatch failure no longer ends the tick for the others.
