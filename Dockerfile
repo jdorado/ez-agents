@@ -27,9 +27,12 @@ FROM dependencies AS test
 RUN pnpm verify
 FROM dependencies AS runtime
 # Isolated agents run this CLI in the relay; do not bind-mount the
-# operator's ~/.codex. Managed builds resolve latest to a concrete cache key.
+# operator's ~/.codex. Managed builds resolve a concrete version for the cache key;
+# it is a ceiling: the seven-day hold installs the highest mature release at or below it
+# (an updater from before 0.101.0 passes npm's latest, which may be too new).
 ARG CODEX_CLI_VERSION=latest
-RUN pnpm add --global --ignore-scripts @openai/codex@${CODEX_CLI_VERSION} && command -v codex && codex --version
+RUN spec=latest; [ "$CODEX_CLI_VERSION" = latest ] || spec="<=$CODEX_CLI_VERSION"; \
+    pnpm add --global --ignore-scripts "@openai/codex@$spec" && command -v codex && codex --version
 # Restricted correspondence keeps its independently audited tool inventory.
 COPY docker/task-codex/package.json docker/task-codex/pnpm-lock.yaml /opt/ez-task-codex/
 RUN cp docker/engine-pnpm-workspace.yaml /opt/ez-task-codex/pnpm-workspace.yaml \
