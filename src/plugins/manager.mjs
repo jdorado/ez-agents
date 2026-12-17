@@ -470,7 +470,7 @@ export async function removeCommandContainer(container,execute=run) {
 export async function reclaimStrandedCalls(home,execute=run) {
   const r=await registry(home);
   for(const record of Object.values(r.plugins)) {
-    const listed=await execute(['container','ls','--all','--quiet','--no-trunc','--filter',`label=com.docker.compose.project=${record.project}`,'--filter','label=com.docker.compose.oneoff=True','--filter','status=created','--format','{{.Names}}'],{capture:true});
+    const listed=await execute(['container','ls','--all','--filter',`label=com.docker.compose.project=${record.project}`,'--filter','label=com.docker.compose.oneoff=True','--filter','status=created','--format','{{.Names}}'],{capture:true});
     if(listed.code)continue;
     for(const name of listed.stdout.split('\n').map(n=>n.trim()).filter(Boolean))
       if(name.startsWith(`${record.project}-call-`))await removeCommandContainer(name,execute);
