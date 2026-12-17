@@ -384,8 +384,8 @@ test('telemetry deduplicates repeated and cumulative events and keeps only count
   })
   // Failed AGY result records error category without leaking error text.
   const agyErr = telemetryObserver()
-  agyErr.write(JSON.stringify({ event: 'result', result: { status: 'ERROR', error: secret, finished_reason: 'quota', usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 } } }) + '\n')
-  assert.deepEqual(agyErr.result().errors, ['quota'])
+  agyErr.write(JSON.stringify({ event: 'result', result: { status: 'ERROR', error: secret, finished_reason: 'error', usage: { input_tokens: 0, output_tokens: 0, cache_read_tokens: 0 } } }) + '\n')
+  assert.deepEqual(agyErr.result().errors, ['error'])
   assert.ok(!JSON.stringify(agyErr.result()).includes('SECRET'))
 })
 
