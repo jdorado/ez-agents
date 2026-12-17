@@ -1,7 +1,7 @@
 import { validPreflight, installedPreflight, type Preflight, type PreflightReceipt } from './schedule-preflight.js'
 import { assertEffort, assertScheduledModel } from './model-policy.js'
 import { needsFailureReview } from './failure.js'
-import { mkdir, readFile, readdir, writeFile, rename, link, rm, stat } from 'node:fs/promises'
+import { mkdir, readFile, readdir, writeFile, rm, stat } from 'node:fs/promises'
 import { randomUUID, createHash } from 'node:crypto'
 import { join } from 'node:path'
 import { ControlStore, type Owner, sameOwner, validOwner, ownerId, ownerEpoch } from './control-state.js'
@@ -13,6 +13,7 @@ import { type Trigger, validateTrigger, nextOccurrence } from './schedule-time.j
 import { quotaCategory, quotaScope, setupCandidates, type QuotaWait } from './setup-fallback.js'
 import { RunStore, type RunRecord } from './runs.js'
 import { Scripts, assertScriptArgs, assertScriptId, type ScriptRunRef } from './scripts.js'
+import { writeAtomic } from './atomic-write.mjs'
 
 export type Schedule = {
   originRunId?: string
@@ -68,14 +69,7 @@ const inFlight = (r: RunRecord) => r.status === 'queued' || r.status === 'runnin
 // The owner's queued or running foreground turns (chat or application), as running-work reports them.
 export const foregroundInFlight = (owner: Owner, runs: RunRecord[]): RunRecord[] =>
   runs.filter(r => inFlight(r) && ownsRun(owner, r) && !r.scheduled && !r.external && !r.taskId && !r.sessionClose)
-const atomic = async (file: string, value: unknown, exclusive = false) => {
-  const tmp = `${file}.${randomUUID()}.tmp`
-  try {
-    await writeFile(tmp,JSON.stringify(value)+'\n',{mode:0o600,flag:'wx'})
-    if (exclusive) await link(tmp,file)
-    else await rename(tmp,file)
-  } finally { await rm(tmp,{force:true}) }
-}
+const atomic = (file: string, value: unknown, exclusive = false) => writeAtomic(file, JSON.stringify(value) + '\n', { exclusive })
 export const MAX_OVERLAP = 20
 // Plugin preflights one tick runs at once: enough that a slow one holds nobody back, few enough not
 // to start every plugin container on the host in the same second.

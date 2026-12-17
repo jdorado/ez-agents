@@ -3,6 +3,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
 import { atomic, locked } from '../plugins/manager.mjs';
+import { writeAtomic } from '../atomic-write.mjs';
 import { callDeliverySocket } from '../delivery-socket-client.mjs';
 import { state, read, jobs, jobPath, check, prepare, submit, missing, cleanupStaleBackups } from './control.mjs';
 import { perform, environment, brokerNeedsRefresh, rebindBroker, execute, relayArgs } from './runtime.mjs';
@@ -134,9 +135,7 @@ export async function supervise(deployment,signal,{discover=check}={}) {
   const prior=await readLock(lock);
   if(prior&&Object.keys(prior).length&&(!Number.isSafeInteger(prior.pid)||prior.pid<1))throw Error('Corrupt supervisor lock');
   if(prior){if(prior.pid&&await lockOwnerAlive(directory,prior.pid))throw Error('Supervisor already running');await fs.rm(lock);}
-  const staged=`${lock}.${process.pid}.${Date.now()}.tmp`;
-  await fs.writeFile(staged,JSON.stringify({pid:process.pid}),{mode:0o600});
-  try {await fs.link(staged,lock);} finally {await fs.rm(staged,{force:true});}
+  await writeAtomic(lock,JSON.stringify({pid:process.pid}),{exclusive:true});
   let child,container;
   // The current container worker answered its heartbeat (or was adopted running).
   let proven=false;

@@ -18,6 +18,7 @@ import { statusReport, type StatusView } from './status-report.js'
 import { ownedScheduledTasks, scheduledTaskDetailText, scheduledTasksText } from './scheduled-tasks.js'
 import { EventSources, eventRunId, batchReady, type SourceEvent } from './event-sources.js'
 import {removeTaskAttachments} from './task-attachments.js'
+import {scheduleRunArtifactSweep} from './run-artifacts.js'
 import { dirname, join, basename } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import path from 'node:path'
@@ -330,6 +331,9 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
     })
   }
 
+  const sweepRunArtifacts = (): void => scheduleRunArtifactSweep(config.controlDir, async () =>
+    new Set((await runs.list()).filter(run => run.status === 'queued' || run.status === 'running').map(run => run.id)))
+
   const cancelUnobservedHostRun = async (id: string): Promise<void> => {
     const base = join(config.controlDir, 'host-executor', id)
     const exists = (suffix: string) => stat(base + suffix).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e })
@@ -631,6 +635,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
               }
             })
             console.info('run ended', { run_id: started.id, code, ...(eligible ? { advancing: true } : {}) })
+            sweepRunArtifacts()
             // Re-check cancellation and shutdown under the start lock, so a stop
             // that already snapshotted children never misses the next setup.
             if (eligible) return withStartLock(async () => {
@@ -1559,6 +1564,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
       })
       // Adopt handed-off runs before any intake can launch work; adoption also stops host work no relay watches.
       await adoptHandoff()
+      sweepRunArtifacts()
       if (config.applicationPort) await applicationChannel.listen(config.applicationPort, config.applicationHost)
       runtimeStarted = true
       const owner = (await control.status()).owner

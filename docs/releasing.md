@@ -20,7 +20,12 @@ separate release bot is not required.
    `docker build --target runtime -t ez-release-runtime .`.
    Docker CI uses a fixed interactive Codex version and exercises the restricted
    runner with the separate `TASK_CODEX_VERSION` pin. Managed installs and
-   upgrades resolve the interactive Codex version through the normal installer.
+   upgrades resolve the interactive Codex version through the normal installer:
+   the highest stable release at least seven days old, and the image treats the
+   requested version as a ceiling under the same hold. The image's pinned native CLIs
+   (Claude, OpenCode, pi) must also be at least seven days old; the Dockerfile's global
+   pnpm rc (`minimum-release-age`) fails the build on an immature pin, so re-pin to the
+   newest version older than seven days (`npm view <pkg> time`).
    Main relay: `EZ_RELAY_IMAGE=ez-release-runtime node docker/smoke.mjs`.
    Isolated executor: `EZ_RELAY_IMAGE=ez-release-runtime node docker/isolated-executor-smoke.mjs`.
    The WhatsApp Compose overlay has no separate relay image; verify its

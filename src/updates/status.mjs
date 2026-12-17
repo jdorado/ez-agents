@@ -30,13 +30,15 @@ export async function pluginStatus(record,run=execute) {
         if(!/^[a-f0-9]{12,64}$/i.test(id))throw Error('Invalid container identity');
         const inspected=JSON.parse(await run('docker',['inspect',id],{timeout:15000}))[0];
         const labels=inspected?.Config?.Labels||{},state=inspected?.State||{};
-        return {ID:id,Service:labels['com.docker.compose.service'],State:state.Status,Health:state.Health?.Status||null};
+        return {ID:id,Service:labels['com.docker.compose.service'],OneOff:labels['com.docker.compose.oneoff']==='True',State:state.Status,Health:state.Health?.Status||null};
       }));
     } else {
       const output=(await run('docker',[...pluginArgs(record),'ps','--all','--format','json'],{timeout:15000})).trim();
       const json=output.slice(output.search(/^[[{]/m));
       rows=!json?[]:json.startsWith('[')?JSON.parse(json):json.split('\n').map(line=>line.trim()).filter(line=>line.startsWith('{')).map(line=>JSON.parse(line));
     }
+    // One-off `run --rm` call containers are not deployment service instances.
+    rows=rows.filter(row=>!row.OneOff&&!/(^|,)com\.docker\.compose\.oneoff=True(,|$)/.test(row.Labels||''));
     for(const [service,spec] of Object.entries(record.deployment.services)) {
       const containers=rows.filter(row=>row.Service===service);
       if(!containers.length){result.services.push({service,state:'not-created',health:null,imageMatches:false});continue;}

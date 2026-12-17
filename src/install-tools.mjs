@@ -2,21 +2,20 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { homedir } from 'node:os';
 import { fileURLToPath } from 'node:url';
-import { createHash, randomUUID } from 'node:crypto';
+import { createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { createServer } from 'node:net';
 import { parseEnv } from 'node:util';
 import { callDeliverySocket } from './delivery-socket-client.mjs';
 import { rcVersion } from './updates/artifact.mjs';
+import { writeAtomic } from './atomic-write.mjs';
 import { ledgerOverlayName, ledgerOverlayYaml } from './ledger-endpoint.mjs';
 
 const root=fileURLToPath(new URL('../',import.meta.url));
 const read=async file=>JSON.parse(await fs.readFile(file,'utf8'));
 const absent=e=>{if(e.code!=='ENOENT')throw e;return null;};
 export const hostEnvironment=()=>Object.fromEntries(['HOME','PATH','LANG','LC_ALL','TMPDIR','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','BUILDX_CONFIG'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]));
-async function atomic(file,value) {
-  const tmp=file+'.'+randomUUID()+'.tmp';await fs.writeFile(tmp,JSON.stringify(value)+'\n',{mode:0o600,flag:'wx'});await fs.rename(tmp,file);
-}
+const atomic=(file,value)=>writeAtomic(file,JSON.stringify(value)+'\n');
 export function run(command,args,{cwd,log,timeout=15000,stdoutOnly=false}={}) {
   return new Promise((resolve,reject)=>{
     const child=spawn(command,args,{cwd,env:hostEnvironment(),stdio:['ignore',log??'pipe',log??'pipe']});let output='',stdout='';
@@ -110,18 +109,24 @@ export async function migrateLedger({ deployment } = {}) {
   // Publish the overlay before docker.env references it: a crash in between
   // leaves an unreferenced file instead of a deployment Compose cannot start.
   await fs.writeFile(overlay, ledgerOverlayYaml(), { mode: 0o600 });
-  const temporary = `${envFile}.${process.pid}.tmp`;
-  await fs.writeFile(temporary, next, { mode: 0o600 });
-  await fs.rename(temporary, envFile);
+  await writeAtomic(envFile, next);
   return { ok: true, deployment: directory, changed: true, port, overlay };
 }
 
-export async function latestCodexVersion(invoke,manager={command:"npm",args:[]}) {
-  const output=await invoke(manager.command,[...manager.args,'view','@openai/codex@latest','version','--json','--registry','https://registry.npmjs.org/'],{stdoutOnly:true});
-  let version;
-  try {version=JSON.parse(output);}catch {throw Error('Codex version discovery returned invalid JSON on stdout');}
-  if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version))throw Error('Invalid latest Codex version');
-  return version;
+// Third-party releases are held this long (pnpm-workspace.yaml, docker/engine-pnpm-workspace.yaml and the
+// Dockerfile global rc carry the same value; test/install-json.test.mjs keeps them equal).
+export const minimumReleaseAgeMinutes=10080;
+// Highest stable Codex published at least the hold ago (a later backport patch never wins); dist-tag latest ignores age.
+export async function latestCodexVersion(invoke,manager={command:"npm",args:[]},now=Date.now()) {
+  const output=await invoke(manager.command,[...manager.args,'view','@openai/codex','time','--json','--registry','https://registry.npmjs.org/'],{stdoutOnly:true});
+  let times;
+  try {times=JSON.parse(output);}catch {throw Error('Codex version discovery returned invalid JSON on stdout');}
+  if(!times||typeof times!=='object'||Array.isArray(times))throw Error('Invalid latest Codex version');
+  const cutoff=now-minimumReleaseAgeMinutes*60000;
+  const mature=Object.entries(times).filter(([version,published])=>/^\d+\.\d+\.\d+$/.test(version)&&Date.parse(published)<=cutoff)
+    .map(([version])=>version.split('.').map(Number)).sort((x,y)=>x[0]-y[0]||x[1]-y[1]||x[2]-y[2]);
+  if(!mature.length)throw Error('Invalid latest Codex version');
+  return mature.at(-1).join('.');
 }
 async function fingerprintOf(source,invoke) {
   const listing=JSON.parse(await invoke('npm',['pack','--dry-run','--ignore-scripts','--json'],{cwd:source}));

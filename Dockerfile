@@ -12,9 +12,13 @@ RUN apt-get update && apt-get install -y --no-install-recommends ca-certificates
 COPY --from=compose-bin /docker-compose /usr/local/bin/docker-compose
 ENV PNPM_HOME=/opt/pnpm COREPACK_HOME=/opt/corepack COREPACK_DEFAULT_TO_LATEST=0
 ENV PATH=/opt/pnpm:$PATH
-RUN corepack enable && corepack prepare pnpm@10.30.3 --activate && pnpm config set --global global-bin-dir /usr/local/bin
-RUN mkdir -p /opt/pnpm/global/5
-COPY docker/engine-pnpm-workspace.yaml /opt/pnpm/global/5/pnpm-workspace.yaml
+# `pnpm add --global` never reads a pnpm-workspace.yaml, so the seven-day hold on
+# the native CLI installs below lives in the global pnpm rc (an immature pin fails the build).
+RUN corepack enable && corepack prepare pnpm@10.30.3 --activate \
+    && pnpm config set --global global-bin-dir /usr/local/bin \
+    && pnpm config set --global minimum-release-age 10080 \
+    && pnpm config set --global trust-policy no-downgrade \
+    && pnpm config set --global block-exotic-subdeps true
 COPY package.json pnpm-workspace.yaml ./
 COPY docker/pnpm-lock.yaml ./pnpm-lock.yaml
 RUN pnpm install --frozen-lockfile --ignore-scripts
@@ -23,9 +27,12 @@ FROM dependencies AS test
 RUN pnpm verify
 FROM dependencies AS runtime
 # Isolated agents run this CLI in the relay; do not bind-mount the
-# operator's ~/.codex. Managed builds resolve latest to a concrete cache key.
+# operator's ~/.codex. Managed builds resolve a concrete version for the cache key;
+# it is a ceiling: the seven-day hold installs the highest mature release at or below it
+# (an updater from before 0.101.0 passes npm's latest, which may be too new).
 ARG CODEX_CLI_VERSION=latest
-RUN pnpm add --global --ignore-scripts @openai/codex@${CODEX_CLI_VERSION} && command -v codex && codex --version
+RUN spec=latest; [ "$CODEX_CLI_VERSION" = latest ] || spec="<=$CODEX_CLI_VERSION"; \
+    pnpm add --global --ignore-scripts "@openai/codex@$spec" && command -v codex && codex --version
 # Restricted correspondence keeps its independently audited tool inventory.
 COPY docker/task-codex/package.json docker/task-codex/pnpm-lock.yaml /opt/ez-task-codex/
 RUN cp docker/engine-pnpm-workspace.yaml /opt/ez-task-codex/pnpm-workspace.yaml \
@@ -41,11 +48,11 @@ RUN pnpm add --global --allow-build=opencode-ai@${OPENCODE_CLI_VERSION} opencode
 # Isolated agents select pi from the relay menu; the binary must resolve on
 # the relay PATH just like codex/opencode above.
 # Pin the reviewed CLI for repeatable release images.
-ARG PI_CLI_VERSION=1.10.0
+ARG PI_CLI_VERSION=1.9.0
 RUN pnpm add --global --ignore-scripts @earendil-works/pi-coding-agent@${PI_CLI_VERSION} && command -v pi
 # Isolated agents select Claude Code from the relay menu with an agent-bound
 # CLAUDE_CONFIG_DIR login (control/cli/claude). Pin the reviewed CLI.
-ARG CLAUDE_CLI_VERSION=2.1.351
+ARG CLAUDE_CLI_VERSION=2.1.341
 RUN pnpm add --global --allow-build=@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} && command -v claude && claude --version
 # Isolated agents select Antigravity from the relay menu with an agent-bound
 # HOME login (control/cli/agy). Pin the reviewed release; runs never self-update.

@@ -166,6 +166,15 @@ broker socket is private to the agent's control directory. Its per-run receipt
 is written under `control/plugin-receipts/<run-id>/`; a plugin's stdout remains
 the provider/API receipt and is not treated as a relay message.
 
+Per-run artifacts under `control/` do not grow without bound: at relay start and
+after each run ends (at most hourly) the relay removes `cli/codex/tasks/<run-id>`
+(also under `cli/profiles/<name>/codex/tasks`) and `plugin-receipts/<run-id>`
+directories untouched for 14 days, never those of a queued or running run
+(handed-off runs included). Run records are memory-only and nothing resumes a
+finished run's Codex home, so 14 days exceeds every later reader (24 h handoff,
+quota waits, owner inspection). The same rule clears a pre-existing backlog on
+the first sweep after install; it runs in the background in bounded batches.
+
 The separate `control-state.lock` serializes authority JSON updates across CLI
 processes. A forced kill or host crash can orphan this exclusive-create sentinel.
 It deliberately has no age/PID-based auto-reclamation: expiry cannot prove that a
@@ -179,7 +188,7 @@ Codex discovery invokes `codex debug models` in the agent's bound `CODEX_HOME`
 and projects only visible model names and supported reasoning efforts. Older
 clients without that command or unavailable discovery retain the native cache.
 The native CLI owns availability: a new model may require a CLI upgrade as well
-as a catalog refresh. Managed builds and upgrades resolve npm Codex `latest` before cache lookup and
+as a catalog refresh. Managed builds and upgrades resolve the newest stable npm Codex published at least seven days ago (the third-party hold) before cache lookup and
 record the concrete version in the build/update receipt and image identity. Old
 deployment Codex pins are superseded. Host installations remain operator-owned.
 Restricted correspondence retains its audited native version gate and fails closed

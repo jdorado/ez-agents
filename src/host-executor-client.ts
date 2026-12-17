@@ -1,8 +1,9 @@
 // File transport across the Docker/host boundary. The host chooses the CLI,
 // workspace and environment; a request cannot choose a command or credentials.
-import { mkdir, readFile, writeFile, rename, rm, stat } from 'node:fs/promises'
+import { mkdir, readFile, writeFile, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 import { isHostRunId } from './host-executor-protocol.js'
+import { writeAtomic } from './atomic-write.mjs'
 const [control, id, mode] = process.argv.slice(2)
 if (!control || !isHostRunId(id || '') || (mode !== undefined && mode !== '--attach')) throw new Error('Invalid executor binding')
 const directory = path.join(control, 'host-executor')
@@ -22,8 +23,7 @@ if (mode === '--attach') {
   let input = ''
   process.stdin.setEncoding('utf8')
   for await (const chunk of process.stdin) input += chunk
-  await writeFile(base+'.tmp', input, {mode:0o600, flag:'wx'})
-  await rename(base+'.tmp', base+'.request.json')
+  await writeAtomic(base+'.request.json', input)
 }
 let interrupted = false
 for (const signal of ['SIGTERM','SIGINT'] as const) process.once(signal, () => {

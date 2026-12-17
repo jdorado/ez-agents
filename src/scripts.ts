@@ -1,9 +1,10 @@
-import { mkdir, readFile, readdir, writeFile, rename, link, rm, realpath, stat, access } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, realpath, stat, access } from 'node:fs/promises'
 import { constants as fsConstants } from 'node:fs'
 import { randomUUID, createHash } from 'node:crypto'
 import path from 'node:path'
 import { type Owner, sameOwner, validOwner } from './control-state.js'
 import { assertId } from './identity.js'
+import { writeAtomic } from './atomic-write.mjs'
 
 // Registered scripts reference agent-owned code in the workspace, or name an
 // installed plugin command run through the agent's `ez` launcher (no workspace
@@ -94,14 +95,7 @@ export const workspaceEntry = async (workspace: string, entry: string): Promise<
 
 export const fileSha256 = async (file: string) => createHash('sha256').update(await readFile(file)).digest('hex')
 
-const atomic = async (file: string, value: unknown, exclusive = false) => {
-  const tmp = `${file}.${randomUUID()}.tmp`
-  try {
-    await writeFile(tmp, JSON.stringify(value) + '\n', { mode: 0o600, flag: 'wx' })
-    if (exclusive) await link(tmp, file)
-    else await rename(tmp, file)
-  } finally { await rm(tmp, { force: true }) }
-}
+const atomic = (file: string, value: unknown, exclusive = false) => writeAtomic(file, JSON.stringify(value) + '\n', { exclusive })
 
 export class Scripts {
   private dir: string

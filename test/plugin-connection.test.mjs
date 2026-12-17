@@ -141,3 +141,20 @@ test('cancellation verifies a container already being removed by Compose',async(
   await assert.rejects(removeCommandContainer('fixture',async()=>({code:1,stderr:'permission denied'})),/cleanup failed/);
   await assert.rejects(removeCommandContainer('fixture',async args=>({code:1,stderr:args[1]==='rm'?'removal of container fixture is already in progress':'daemon unavailable'})),/cleanup failed/);
 });
+test('broker start reclaims only created one-off call containers of the agent projects',async()=>{
+  const {reclaimStrandedCalls}=await import('../src/plugins/manager.mjs');
+  const root=await fs.mkdtemp(path.join(os.tmpdir(),'ez-reclaim-'));
+  try {
+    const {createHash}=await import('node:crypto');
+    const project=`ezp-${createHash('sha256').update(root).digest('hex').slice(0,16)}-quarre`;
+    await fs.writeFile(path.join(root,'registry.json'),JSON.stringify({schemaVersion:1,owner:root,commands:{},plugins:{quarre:{project,compose:path.join(root,'packages','quarre','compose.json')}}}));
+    const calls=[];
+    await reclaimStrandedCalls(root,async args=>{
+      calls.push(args);
+      return args[1]==='ls'?{code:0,stdout:`${project}-call-1\nother-call-2\n`,stderr:''}:{code:0,stdout:'',stderr:''};
+    });
+    const ls=calls[0].join(' ');
+    assert.match(ls,new RegExp(`label=com.docker.compose.project=${project} .*label=com.docker.compose.oneoff=True .*status=created`));
+    assert.deepEqual(calls.slice(1),[['container','rm','--force',`${project}-call-1`]]);
+  } finally {await fs.rm(root,{recursive:true,force:true});}
+});

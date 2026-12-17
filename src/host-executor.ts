@@ -3,9 +3,9 @@ import { Tasks } from './tasks.js'
 import { ControlStore } from './control-state.js'
 import { authorizeRun, readRun } from './delivery-socket.js'
 import { runPromptSuffix } from './prompt-suffix.js'
-import { mkdir, readFile, writeFile, readdir, rename, rm, appendFile, realpath, utimes, stat, link } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rename, rm, appendFile, realpath, utimes, stat } from 'node:fs/promises'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
+
 import { isHostRunId } from './host-executor-protocol.js'
 import { fileURLToPath } from 'node:url'
 import { CliUnavailableError, startExecutorJob, steerHostRequests, terminateJob, resolveExecutor, validateCodexProvider, type CodexProviderBinding, type ExecutorOptions } from './executor.js'
@@ -13,13 +13,14 @@ import { activeSetup } from './runs.js'
 import { startupLine, startupObserver, usesAccountPool } from './setup-fallback.js'
 import { telemetryLine, telemetryObserver } from './run-telemetry.js'
 import { parseIsolationClass, type IsolationClass } from './isolation.js'
-import { authProfileStatus, readModels, sameEngine, validateSelection, validateOpencodeProviders, type ModelChoice } from './ai.js'
+import { authProfileStatus, readModels, sameEngine, SelectionUnavailableError, validateSelection, validateOpencodeProviders, type ModelChoice } from './ai.js'
 import type { ChildProcess } from 'node:child_process'
 import { packageVersion } from './version.js'
 import { installedPluginVersions } from './software-status.js'
 import { assertScheduledModel } from './model-policy.js'
 import { provisionedHome } from './auth-profile.js'
 import { processSnapshot } from './process-tree.js'
+import { writeAtomic } from './atomic-write.mjs'
 
 export type PluginNetworkRoute = { revisions:string[]; bindings:{service:string;network:string}[] }
 export type HostBinding = { name: string; workspace: string; controlDir: string; binDir: string; toolsHome?: string; sharedWorkspace?: string; additionalWorkspaces?: string[]; pluginNetworkBindings?: Record<string, PluginNetworkRoute>; pluginFolderRoots?: Record<string,string[]>; codexProviders?: CodexProviderBinding[]; opencodeProviders?: string[] }
@@ -37,15 +38,11 @@ export const refreshAgentCatalog = async (agent: HostBinding,
   if (seen.get(agent) === models) return
   await new ControlStore(agent.controlDir, 900000).normalizeProviderBindings(catalogModels)
   const file = path.join(agent.controlDir, 'host-executor/models.json')
-  await writeFile(file + '.tmp', models, { mode: 0o600 })
-  await rename(file + '.tmp', file)
+  await writeAtomic(file, models)
   seen.set(agent, models)
 }
 
 const processStart = async (pid:number) => (await processSnapshot()).get(pid)?.birth
-// Records other processes read are replaced whole: a failed write (ENOSPC, a kill)
-// must never leave a truncated file that blocks every later start.
-const writeWhole = async (file:string, data:string) => { await writeFile(file+'.tmp',data,{mode:0o600}); await rename(file+'.tmp',file) }
 const parsed = (raw:string) => { try { return JSON.parse(raw) } catch { return undefined } }
 const message = (error:unknown) => error instanceof Error ? error.message : String(error)
 
@@ -92,8 +89,7 @@ export const serveHostExecutor = async (installation: HostInstallation, signal: 
   }
   const beat = async (agent: HostBinding) => {
     const directory = path.join(agent.controlDir, 'host-executor')
-    await writeFile(path.join(directory, 'heartbeat.tmp'), JSON.stringify({ at: Date.now(), pid: process.pid, version: packageVersion, platform: process.platform, arch: process.arch, ...(process.env.EZ_CONTAINER_EXECUTOR === '1' ? {containerExecutor:true,containerId} : {}), plugins: await installedPluginVersions(agent.toolsHome), nativeLogins: nativeLogins.get(agent) }), { mode: 0o600 })
-    await rename(path.join(directory, 'heartbeat.tmp'), path.join(directory, 'heartbeat.json'))
+    await writeAtomic(path.join(directory, 'heartbeat.json'), JSON.stringify({ at: Date.now(), pid: process.pid, version: packageVersion, platform: process.platform, arch: process.arch, ...(process.env.EZ_CONTAINER_EXECUTOR === '1' ? {containerExecutor:true,containerId} : {}), plugins: await installedPluginVersions(agent.toolsHome), nativeLogins: nativeLogins.get(agent) }))
   }
   const recoverClaims = async (agent: HostBinding) => {
     const directory=path.join(agent.controlDir,'host-executor')
@@ -162,14 +158,12 @@ export const serveHostExecutor = async (installation: HostInstallation, signal: 
         await rm(lock)
       }
       catch(error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }
-      const staged=`${lock}.${randomUUID()}.tmp`
-      await writeFile(staged,JSON.stringify({pid:process.pid,started:await processStart(process.pid),...(containerId ? {containerId} : {})}),{mode:0o600})
-      try { await link(staged,lock) } finally { await rm(staged,{force:true}) }
+      await writeAtomic(lock,JSON.stringify({pid:process.pid,started:await processStart(process.pid),...(containerId ? {containerId} : {})}),{exclusive:true})
       locks.push(lock)
       const [models] = await Promise.all([freshCatalog(agent), refreshLogins(agent)])
       await new ControlStore(agent.controlDir, 900000).normalizeProviderBindings(models)
       const modelsFile=path.join(directory,'models.json')
-      await writeFile(modelsFile+'.tmp',JSON.stringify(models),{mode:0o600});await rename(modelsFile+'.tmp',modelsFile)
+      await writeAtomic(modelsFile,JSON.stringify(models))
       await recoverClaims(agent)
       await sweepSettled(agent)
       if (agent.toolsHome && !containerId) await (await import('./plugins/workspace-lease.mjs')).recoverNativeLease(agent.toolsHome)
@@ -242,7 +236,7 @@ export const serveHostExecutor = async (installation: HostInstallation, signal: 
             }
           }
           try {
-            await writeWhole(base+'.process.json',JSON.stringify({hostPid:process.pid,hostStarted,...(containerId ? {containerId} : {})}))
+            await writeAtomic(base+'.process.json',JSON.stringify({hostPid:process.pid,hostStarted,...(containerId ? {containerId} : {})}))
             await appendFile(base+'.events','',{mode:0o600})
             await rename(base+'.request.json',base+'.running.json')
           }
@@ -337,7 +331,7 @@ export const serveHostExecutor = async (installation: HostInstallation, signal: 
                 if (next !== summary) { summary = next; emit({stream:'stdout',text:summary+'\n'}) }
               })
               job.child.stderr?.setEncoding('utf8').on('data',(chunk:string)=>emit({stream:'stderr',text:chunk}))
-              await writeWhole(base+'.process.json',JSON.stringify({pid:job.child.pid,started:job.child.pid ? await processStart(job.child.pid) : undefined,hostPid:process.pid,hostStarted,...(containerId ? {containerId} : {})}))
+              await writeAtomic(base+'.process.json',JSON.stringify({pid:job.child.pid,started:job.child.pid ? await processStart(job.child.pid) : undefined,hostPid:process.pid,hostStarted,...(containerId ? {containerId} : {})}))
               let steering: Promise<void> | undefined
               cancellation=setInterval(()=>{void readFile(base+'.cancel').then(()=>terminateJob(job!.child)).catch(()=>{}); const now=new Date();void utimes(base+'.events',now,now).catch(()=>{})
                 if(!steering && job)steering=steerHostRequests(directory,path.basename(base),job.child).catch(()=>{}).finally(()=>{steering=undefined})},250)
@@ -354,7 +348,10 @@ export const serveHostExecutor = async (installation: HostInstallation, signal: 
             } catch (error) {
               // A failure after launch reports the run failed: never leave its CLI running unobserved.
               if (job) terminateJob(job.child)
-              if (error instanceof CliUnavailableError) emit({stream:'stdout',text:startupLine({workBegan:false,rejection:{category:'cli-unavailable'}})+'\n'})
+              // A missing CLI or a selection the client refuses never reached the model:
+              // a typed pre-run rejection lets the occurrence continue on its next setup.
+              const category = error instanceof CliUnavailableError ? 'cli-unavailable' : error instanceof SelectionUnavailableError ? 'provider-rejected' : undefined
+              if (category) emit({stream:'stdout',text:startupLine({workBegan:false,rejection:{category}})+'\n'})
               emit({stream:'stderr',text:'Host CLI execution failed: '+redactFailure(error instanceof Error ? error.message : 'Unknown error')+'\n'}); emit({stream:'exit',code:1}) }
             finally {
               if(cancellation)clearInterval(cancellation)
