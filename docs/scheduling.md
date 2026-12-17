@@ -390,7 +390,8 @@ with a snapshot of the agent's Codex configuration and the existing auth link.
 Foreground chat and scheduled tasks do not initialize or migrate one shared
 native database concurrently. When the scheduled Codex process exits normally,
 Ez removes that run's downloaded plugin catalogs, app tool cache and plugin
-packages. Its native transcripts, goals and databases stay on disk.
+packages. Its native transcripts, goals and databases stay on disk until the
+run's directory has been untouched for 14 days (see docs/docker-runtime.md).
 
 Foreground Codex chat runs as the same native app-server session (in the
 conversation's own Codex home, resuming its thread) so mid-turn input can steer
