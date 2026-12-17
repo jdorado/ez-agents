@@ -193,7 +193,8 @@ const httpRejection = (status: unknown): StartupCategory | undefined =>
 export const codexRejection = (info: unknown): StartupCategory | undefined => {
   if (info === 'usageLimitExceeded' || info === 'rateLimitExceeded') return 'quota'
   if (info === 'unauthorized') return 'login-unavailable'
-  if (['serverOverloaded', 'internalServerError', 'badRequest', 'flexUnavailable'].includes(info as string)) return 'provider-rejected'
+  if (['serverOverloaded', 'internalServerError', 'badRequest', 'flexUnavailable', 'modelNotFound'].includes(info as string)) return 'provider-rejected'
+  if (['apiKeySpendLimitExceeded', 'projectSpendLimitExceeded', 'organizationSpendLimitExceeded'].includes(info as string)) return 'credits-required'
   if (!info || typeof info !== 'object') return undefined
   const status = (Object.values(info)[0] as { httpStatusCode?: unknown } | undefined)?.httpStatusCode
   return httpRejection(status)
@@ -271,8 +272,16 @@ export const startupObserver = () => {
       if (!failedRejection && terminal.subtype !== 'error_during_execution' && !(event.subtype === undefined && event.is_error === true) && rejection?.category !== 'access-denied') rejection = undefined
       return
     }
-    if (event?.type === 'thread.started' || event?.type === 'ez.telemetry' || event?.type === 'ez.steer' ||
+    if (event?.type === 'thread.started' || event?.type === 'ez.telemetry' || event?.type === 'ez.steer' || event?.type === 'keep_alive' ||
         (event?.type === 'system' && event.subtype === 'init')) return
+    // Antigravity stream-json: init and the prompt echo are metadata. An error
+    // result before any work is a typed refusal unless it was interrupted or
+    // timed out; agy gives no typed quota or login reason.
+    if (event?.event === 'init' || (event?.event === 'step_update' && event.step_update?.step_type === 'user_input')) return
+    if (event?.event === 'result' && event.result?.status === 'ERROR' && !workBegan) {
+      if (!['interrupted', 'print_timeout'].includes(event.result.finished_reason)) reject({ category: 'provider-rejected' })
+      return
+    }
     if (event?.type === 'rate_limit_event') {
       const info = event.rate_limit_info
       week(epochSeconds(info?.unifiedWindows?.seven_day?.resetsAt) ?? (info?.rateLimitType === 'seven_day' ? epochSeconds(info.resetsAt) : undefined))

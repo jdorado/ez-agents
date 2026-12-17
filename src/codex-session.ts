@@ -92,7 +92,7 @@ export async function runCodexSession(options:Options, io:{launch?:()=>ChildProc
         else {
           observe({type:'turn.failed'})
           const rejected=codexRejection(message.params.turn.error?.codexErrorInfo)
-          const category=!workBegan || rejected==='quota' ? rejected : undefined
+          const category=!workBegan || rejected==='quota' || rejected==='credits-required' ? rejected : undefined
           if(category)emit(startupLine({workBegan,weekResetAt,rejection:{category,...(category==='quota' && resetAt ? {resetAt} : {})}}))
           fail(new Error(redactFailure(typeof message.params.turn.error?.message==='string'
           ? message.params.turn.error.message : 'Native turn failed without error details')))

@@ -110,6 +110,27 @@ test('error-flagged success preserves typed startup rejection without authorizin
   assert.equal(attemptFailure(observe({type:'assistant',error:'oauth_org_not_allowed'},terminal)).continues,false)
 })
 
+test('Antigravity refusal before work advances; later or interrupted errors do not',()=>{
+  const init={event:'init',conversation_id:'c',init:{model:'m'}},echo={event:'step_update',step_update:{step_index:0,state:'DONE',step_type:'user_input'}}
+  const reply={event:'step_update',step_update:{step_index:1,state:'ACTIVE',step_type:'agent_response',text_delta:'ok'}}
+  const result=(status:string,extra:object={})=>({event:'result',result:{conversation_id:'',status,response:'',error:'x',...extra}})
+  for(const lines of [[result('ERROR',{finished_reason:'error'})],[init,echo,result('ERROR')]]){
+    const state=observe(...lines)
+    assert.deepEqual([state.workBegan,state.rejection],[false,{category:'provider-rejected'}])
+    assert.equal(attemptFailure(state).continues,true)
+  }
+  const ok=observe(init,echo,reply,result('SUCCESS'))
+  assert.deepEqual([ok.workBegan,ok.rejection],[true,undefined])
+  assert.deepEqual(attemptFailure(observe(init,echo,reply,result('ERROR',{finished_reason:'error'}))),{category:'after-work-began',continues:false})
+  assert.deepEqual(attemptFailure(observe(init,result('ERROR',{finished_reason:'interrupted'}))),{category:'uncertain',continues:false})
+})
+
+test('Claude keep_alive heartbeats are not work',()=>{
+  const state=observe({type:'system',subtype:'api_retry',error_status:429},{type:'keep_alive'},{type:'result',subtype:'success',is_error:true,result:'x'})
+  assert.equal(state.workBegan,false)
+  assert.deepEqual(attemptFailure(state),{category:'quota',continues:true})
+})
+
 test('Claude runs stream input and structured events',()=>{
   for(const opts of [{workspace:'/w',nativeSession:true},{workspace:'/w'}])
     assert.deepEqual(EXECUTOR_REGISTRY.claude.buildArgs(opts,'','').slice(-5),['--input-format','stream-json','--output-format','stream-json','--verbose'])
@@ -119,10 +140,12 @@ test('codex errors map to categories; policy and context errors never advance',(
   assert.equal(codexRejection('usageLimitExceeded'),'quota')
   assert.equal(codexRejection('unauthorized'),'login-unavailable')
   assert.equal(codexRejection('serverOverloaded'),'provider-rejected')
+  assert.equal(codexRejection('modelNotFound'),'provider-rejected')
+  for(const info of ['apiKeySpendLimitExceeded','projectSpendLimitExceeded','organizationSpendLimitExceeded']) assert.equal(codexRejection(info),'credits-required')
   assert.equal(codexRejection({responseTooManyFailedAttempts:{httpStatusCode:429}}),'quota')
   assert.equal(codexRejection({httpConnectionFailed:{httpStatusCode:403}}),'access-denied')
   assert.equal(codexRejection({httpConnectionFailed:{httpStatusCode:401}}),'login-unavailable')
-  for(const info of ['cyberPolicy','contextWindowExceeded','other',{httpConnectionFailed:{httpStatusCode:null}},undefined]) assert.equal(codexRejection(info),undefined)
+  for(const info of ['cyberPolicy','contextWindowExceeded','sandboxError','other',{httpConnectionFailed:{httpStatusCode:null}},undefined]) assert.equal(codexRejection(info),undefined)
 })
 
 test('a quota rejection skips models in the same login scope; named accounts have separate scopes',()=>{
