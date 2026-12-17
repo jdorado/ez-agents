@@ -4,7 +4,7 @@ import path from 'node:path';
 import {tmpdir} from 'node:os';
 import {randomUUID} from 'node:crypto';
 import {execute} from '../src/updates/runtime.mjs';
-import {executorBindingArchive,executorVolumes} from '../src/updates/supervisor.mjs';
+import {EXECUTOR_TEMP,executorBindingArchive,executorTmpfs,executorVolumes} from '../src/updates/supervisor.mjs';
 const root=await fs.mkdtemp(path.join(tmpdir(),'ez-executor-smoke-'));
 const project='ez-executor-smoke-'+randomUUID().slice(0,8),volume=project+'-existing';
 const file=path.join(root,'compose.json'),image=process.env.EZ_RELAY_IMAGE||'ezenciel-agents:local';
@@ -28,6 +28,16 @@ try {
  // Rejected archive input must fail cleanly, with no uncaught stdin EPIPE.
  await execute('docker',['cp','-',`${project}-missing:/run`],{input:Buffer.alloc(1024*1024)}).then(()=>{throw Error('Missing container copy succeeded');},()=>{});
  console.log('PASS: unprivileged executor reads only its private binding; writes, chmod and unlink fail; external volume preserved.');
+ // Two overlapping native runs in the executor's temp layout: each reads back
+ // only its own TMPDIR file, and fixed shared temp paths are refused. The fake
+ // CLI lives in an exec mount: Docker tmpfs, like the executor's, is noexec.
+ const overlap=`import('/app/test/helpers/overlapping-runs.ts').then(async({overlappingRuns})=>{const assert=require('assert/strict');const v=await overlappingRuns(['/tmp/x','/var/tmp/x'],'/fixture');
+  for(const id of ['r_a','r_b']){assert.equal(v[id].read,id);assert.ok(v[id].tmpdir.startsWith('${EXECUTOR_TEMP}/'));assert.ok(v[id].tmpdirRemoved);assert.deepEqual(v[id].fixed,{'/tmp/x':'EACCES','/var/tmp/x':'EACCES'})}
+  console.log('Overlapping runs kept private temp files')})`;
+ console.log(await execute('docker',['run','--rm','--network','none','--user','1001:1000','--cap-drop','ALL','--security-opt','no-new-privileges:true',
+  ...executorTmpfs(1001,1000).flatMap(mount=>['--tmpfs',mount]),'--tmpfs','/fixture:uid=1001,gid=1000,mode=0700,exec','--env',`TMPDIR=${EXECUTOR_TEMP}`,'--env','HOME=/tmp',
+  '--entrypoint','node',image,'--import','/app/node_modules/tsx/dist/loader.mjs','-e',overlap]));
+ console.log('PASS: overlapping runs see only their own TMPDIR; /tmp and /var/tmp are not writable to runs.');
 } finally {
  await execute('docker',[...args,'down']).catch(()=>{});
  await execute('docker',['volume','rm',volume]).catch(()=>{});

@@ -517,3 +517,10 @@ credential homes stay in the existing control volume. Only the active generation
 claims work; retired generations keep cancellation and per-run liveness until
 their last process exits. The supervisor removes their temporary Compose resources.
 The first upgrade from an embedded isolated executor drains before this migration.
+
+Concurrent runs share the agent workspace, never a temp path. Each native run
+and registered script gets a private `TMPDIR` that core removes when the run
+ends. In the isolated executor, `/tmp` and `/var/tmp` are root-owned and not
+writable by runs, so a fixed path such as `/tmp/r.json` fails instead of
+reading another run's file; the executor's own temp lives in `/run/ez-tmp`.
+Host-transport runs on macOS get the private `TMPDIR` but share the host `/tmp`.
