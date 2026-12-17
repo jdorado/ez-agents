@@ -1,9 +1,9 @@
-# Antigravity publishes its CLI for linux-x64 only, so arm64 images (an Apple
-# silicon host) ship without agy; there it is not selectable in the relay.
+# Pinned Antigravity release, one archive per image architecture.
 ARG TARGETARCH
 FROM scratch AS agy-amd64
-ADD --checksum=sha256:9bdab234d06bad1a61be2321072652eb06be78baff1acbfae47331da5a090abc https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.16-5250855658717184/linux-x64/cli_linux_x64.tar.gz /agy.tar.gz
+ADD --checksum=sha256:e27ebe5049e0dd31d5d7340ac02375e15cacc892e879050343ad2446ffb35a5b https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-x64/cli_linux_x64.tar.gz /agy.tar.gz
 FROM scratch AS agy-arm64
+ADD --checksum=sha256:81645d3773b58e47a172b714110cc86ac98ff3533d60bd6169b736234817fa32 https://storage.googleapis.com/antigravity-public/antigravity-cli/1.5.32-6473668667244544/linux-arm/cli_linux_arm64.tar.gz /agy.tar.gz
 FROM agy-${TARGETARCH} AS agy
 FROM docker/compose-bin:v5.5.1@sha256:14162382692aae43977f79effa64a499d61de19d4645461881daaf88773f7e74 AS compose-bin
 FROM node:22.23.4-bookworm-slim@sha256:de170b39439eb0e5a3444ad7d60b015614a381e10fecae2e30ec9e735122f38d AS dependencies
@@ -36,20 +36,20 @@ RUN cp docker/engine-pnpm-workspace.yaml /opt/ez-task-codex/pnpm-workspace.yaml 
 # the host installation instead. OpenCode carries no task-runner pin because
 # restricted messaging tasks stay on the audited Codex above.
 # Pin the reviewed CLI for repeatable release images.
-ARG OPENCODE_CLI_VERSION=1.18.32
+ARG OPENCODE_CLI_VERSION=1.19.6
 RUN pnpm add --global --allow-build=opencode-ai@${OPENCODE_CLI_VERSION} opencode-ai@${OPENCODE_CLI_VERSION} && command -v opencode && opencode --version
 # Isolated agents select pi from the relay menu; the binary must resolve on
 # the relay PATH just like codex/opencode above.
 # Pin the reviewed CLI for repeatable release images.
-ARG PI_CLI_VERSION=0.87.1
+ARG PI_CLI_VERSION=1.9.0
 RUN pnpm add --global --ignore-scripts @earendil-works/pi-coding-agent@${PI_CLI_VERSION} && command -v pi
 # Isolated agents select Claude Code from the relay menu with an agent-bound
 # CLAUDE_CONFIG_DIR login (control/cli/claude). Pin the reviewed CLI.
-ARG CLAUDE_CLI_VERSION=2.1.322
+ARG CLAUDE_CLI_VERSION=2.1.341
 RUN pnpm add --global --allow-build=@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} && command -v claude && claude --version
 # Isolated agents select Antigravity from the relay menu with an agent-bound
 # HOME login (control/cli/agy). Pin the reviewed release; runs never self-update.
-RUN --mount=type=bind,from=agy,target=/tmp/agy if [ -f /tmp/agy/agy.tar.gz ]; then tar -xzf /tmp/agy/agy.tar.gz -C /tmp antigravity && install -m 0755 /tmp/antigravity /usr/local/bin/agy && rm /tmp/antigravity && AGY_CLI_DISABLE_AUTO_UPDATE=true HOME=/tmp agy --version; fi
+RUN --mount=type=bind,from=agy,target=/tmp/agy tar -xzf /tmp/agy/agy.tar.gz -C /tmp antigravity && install -m 0755 /tmp/antigravity /usr/local/bin/agy && rm /tmp/antigravity && AGY_CLI_DISABLE_AUTO_UPDATE=true HOME=/tmp agy --version
 RUN chmod +x docker/entrypoint.sh bin/ez bin/ezenciel-agents* && mkdir -p /state/control /state/home /workspace && chown node:node /state/control /state/home /workspace
 RUN node -e 'for (const [name, target] of Object.entries(require("./package.json").bin)) require("node:fs").symlinkSync("/app/" + target, "/usr/local/bin/" + name); require("node:fs").symlinkSync("/app/bin/ez", "/usr/local/bin/ez")'
 # Build identity for relay status (package version stays release-owned).
