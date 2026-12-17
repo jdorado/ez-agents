@@ -55,48 +55,55 @@ test('Codex limits come from the app-server of the bound home', { skip: process.
   await assert.rejects(readCodexLimits(home), /Codex unavailable/)
 })
 
-// Output shape captured from `claude -p /usage --output-format json` (Claude Code 2.1.296).
-const claudeUsageText = `You are currently using your subscription to power your Claude Code usage
+// Reply shape captured from Claude Code 2.1.337 `get_usage` control request.
+const usageReply = { rate_limits_available: true, rate_limits: { limits: [
+  { kind: 'session', group: 'session', percent: 15, resets_at: '2026-12-17T12:30:00+00:00', is_active: true, scope: null },
+  { kind: 'weekly_all', group: 'weekly', percent: 33.4, resets_at: '2026-12-19T17:00:00+00:00', is_active: true, scope: null },
+  { kind: 'weekly_scoped', group: 'weekly', percent: 22, resets_at: 'not a date', is_active: true, scope: { model: { id: null, display_name: 'Fa<b>ble' }, surface: null } },
+  { kind: 'weekly_scoped', group: 'weekly', percent: 9, resets_at: '2026-12-19T17:00:00+00:00', is_active: true, scope: { model: null, surface: 'cli' } },
+  { kind: 'other', group: 'weekly', percent: 5, resets_at: '2026-12-19T17:00:00+00:00', is_active: true, scope: null },
+] } }
 
-Current session: 15% used · resets Oct 31 at 11:50am (Asia/Dubai)
-Current week (Fable): 0% used · resets Oct 31 at 9pm (Asia/Dubai)
+// Answers one control request like the native client: any other event lines are
+// printed first and ignored, then the reply for the request id.
+const fakeClaude = (observed: string, response: unknown) => `#!${process.execPath}
+const fs = require('fs')
+fs.writeFileSync(${JSON.stringify(observed)}, JSON.stringify({ args: process.argv.slice(2), cwd: process.cwd(), config: process.env.CLAUDE_CONFIG_DIR, token: process.env.CLAUDE_CODE_OAUTH_TOKEN }))
+process.stdin.setEncoding('utf8')
+let input = ''
+process.stdin.on('data', chunk => {
+  input += chunk
+  if (!input.includes('\\n')) return
+  const request = JSON.parse(input)
+  console.log(JSON.stringify({ type: 'system', subtype: 'init' }))
+  console.log(JSON.stringify({ type: 'control_response', response: { subtype: 'success', request_id: 'other', response: {} } }))
+  console.log(JSON.stringify({ type: 'control_response', response: { ...${JSON.stringify(response)}, request_id: request.request_id, ...(request.request.subtype === 'get_usage' ? {} : { subtype: 'error', error: 'unexpected' }) } }))
+})
+process.stdin.on('end', () => process.exit(0))`
 
-What's contributing to your limits usage?
-Last 24h · 1970 requests · 17 sessions
-  87% of your usage was at >150k context`
-
-const fakeClaude = (observed: string, output: unknown) => `#!${process.execPath}
-require('fs').writeFileSync(${JSON.stringify(observed)}, JSON.stringify({ args: process.argv.slice(2), config: process.env.CLAUDE_CONFIG_DIR, token: process.env.CLAUDE_CODE_OAUTH_TOKEN }))
-console.log(${JSON.stringify(JSON.stringify(output))})`
-
-test('Claude limits come from the local /usage command of the bound home', { skip: process.platform === 'win32' }, async t => {
+test('Claude limits come from the get_usage control request of the bound home', { skip: process.platform === 'win32' }, async t => {
   const root = await temp(t, 'claude'), bin = path.join(root, 'bin'), home = path.join(root, 'home'), observed = path.join(root, 'observed.json')
   const prior = process.env.PATH
   t.after(() => { process.env.PATH = prior })
   await mkdir(bin); await mkdir(home)
   await writeFile(path.join(home, 'oauth-token'), 'sk-ant-oat01-named_profile_token_value')
   process.env.PATH = bin + path.delimiter + prior
-  const install = (output: unknown) => writeFile(path.join(bin, 'claude'), fakeClaude(observed, output), { mode: 0o700 })
+  const install = (response: unknown) => writeFile(path.join(bin, 'claude'), fakeClaude(observed, response), { mode: 0o700 })
 
-  await install({ type: 'result', is_error: false, result: claudeUsageText })
+  await install({ subtype: 'success', response: usageReply })
   assert.deepEqual(await readClaudeLimits(home, 'work'), [
-    { label: '5h', usedPercent: 15, resetsText: 'Oct 31 at 11:50am (Asia/Dubai)' },
-    { label: '7d Fable', usedPercent: 0, resetsText: 'Oct 31 at 9pm (Asia/Dubai)' },
+    { label: '5h', usedPercent: 15, resetsAt: 1797510600 },
+    { label: '7d all', usedPercent: 33.4, resetsAt: 1797699600 },
+    { label: '7d Fabble', usedPercent: 22 },
   ])
   // The native client runs in the bound home; Ez only hands it the token, as execution does.
-  assert.deepEqual(JSON.parse(await readFile(observed, 'utf8')), {
-    args: ['-p', '/usage', '--output-format', 'json', '--no-session-persistence'], config: home, token: 'sk-ant-oat01-named_profile_token_value' })
+  const seen = JSON.parse(await readFile(observed, 'utf8'))
+  assert.deepEqual(seen.args, ['--print', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--no-session-persistence'])
+  assert.equal(seen.config, home); assert.equal(seen.token, 'sk-ant-oat01-named_profile_token_value')
 
-  // Free text from the client is reduced to plain name and date characters.
-  await install({ type: 'result', is_error: false, result: 'Current session: 5% used · resets Nov 1 at 9am (UTC\u001b[31m<b>)\nCurrent week (Opus <i>): 7% used' })
-  assert.deepEqual(await readClaudeLimits(home, 'work'), [
-    { label: '5h', usedPercent: 5, resetsText: 'Nov 1 at 9am (UTC31mb)' },
-    { label: '7d Opus i', usedPercent: 7 },
-  ])
-
-  await install({ type: 'result', is_error: false, result: 'Usage is only available for subscription plans.' })
+  await install({ subtype: 'success', response: { rate_limits_available: false } })
   assert.deepEqual(await readClaudeLimits(home, 'work'), [])
-  await install({ type: 'result', is_error: true, result: 'Not logged in' })
+  await install({ subtype: 'error', error: 'Not logged in' })
   await assert.rejects(readClaudeLimits(home, 'work'), /usage unavailable/)
   process.env.PATH = path.join(root, 'empty')
   await assert.rejects(readClaudeLimits(home, 'work'), /Claude unavailable/)
@@ -112,7 +119,7 @@ test('the report lists each login with percent left, resets and blocks, and neve
       { label: '7d', usedPercent: 100, resetsAt: now / 1000 + 3 * 86400 + 4 * 3600 }],
     claude: async (_home: string, authProfile?: string) => {
       if (authProfile) throw new Error('upstream said sk-ant-oat01-LEAK')
-      return [{ label: '5h', usedPercent: 15, resetsText: 'Oct 31 at 11:50am (Asia/Dubai)' }]
+      return [{ label: '5h', usedPercent: 15, resetsAt: now / 1000 + 3 * 3600 }]
     },
   }
   const report = await usageReport(root, {
@@ -121,7 +128,7 @@ test('the report lists each login with percent left, resets and blocks, and neve
   }, { readers, statuses: async () => [status('codex'), status('claude'), status('codex', 'work'), status('claude', 'work')], now })
   // Telegram HTML, worst first: blocked or under 20% left, then unavailable, low, ok.
   assert.equal(report, [
-    '<b>Usage</b> · % left · resets UTC',
+    '<b>Usage</b> · % left · time to reset',
     '',
     '<b>🔴 codex</b>',
     '5h · 72% · in 2h 10m',
@@ -134,7 +141,7 @@ test('the report lists each login with percent left, resets and blocks, and neve
     'Blocked for 1h 0m · Quota unavailable',
     '',
     '<b>🟢 claude</b>',
-    '5h · 85% · Oct 31 11:50am (Asia/Dubai)',
+    '5h · 85% · in 3h 0m',
   ].join('\n'))
   assert.equal(await usageReport(path.join(root, 'none'), {}, { readers, statuses: async () => [], now }), 'No Codex or Claude login is configured.')
 
@@ -245,7 +252,7 @@ process.stdin.on('data', chunk => {
 test('the report keeps named login states and omits an unconfigured default', async t => {
   const root = await temp(t, 'states'), now = Date.UTC(2026, 10, 7, 12, 0)
   const claude = async (_home: string, profile?: string) => profile === 'token'
-    ? [{ label: '5h', usedPercent: 100, resetsText: 'Nov 7, 2:50pm (UTC)' }, { label: '7d all', usedPercent: 100, resetsText: 'Nov 9, 3pm (UTC)' }]
+    ? [{ label: '5h', usedPercent: 100, resetsAt: now / 1000 + 170 * 60 }, { label: '7d all', usedPercent: 100, resetsAt: now / 1000 + 51 * 3600 }]
     : (() => { throw new Error('a logged-out login is never asked for limits') })()
   const report = await usageReport(root, { 'claude@token': { resetAt: new Date(now + 3 * 3600_000).toISOString() } }, {
     readers: { codex: async () => [], claude }, now,
@@ -255,12 +262,12 @@ test('the report keeps named login states and omits an unconfigured default', as
       status('claude', 'token', { credentialFiles: ['oauth-token', '.credentials.json'] }),
     ] })
   assert.equal(report, [
-    '<b>Usage</b> · % left · resets UTC',
+    '<b>Usage</b> · % left · time to reset',
     '',
     '<b>🔴 claude@token</b> · <i>browser</i>',
     'Blocked for 3h 0m',
-    '5h · 0% · Nov 7, 2:50pm',
-    '7d · 0% · Nov 9, 3pm',
+    '5h · 0% · in 2h 50m',
+    '7d · 0% · in 2d 3h',
     '',
     '<b>🟠 claude</b>',
     'Logged out',
@@ -274,7 +281,7 @@ test('Claude limits use the home\'s own login when it has one, so a setup token 
   await mkdir(bin); await mkdir(home)
   process.env.PATH = bin + path.delimiter + prior
   await writeFile(path.join(home, 'oauth-token'), 'sk-ant-oat01-named_profile_token_value')
-  await writeFile(path.join(bin, 'claude'), fakeClaude(observed, { type: 'result', is_error: false, result: claudeUsageText }), { mode: 0o700 })
+  await writeFile(path.join(bin, 'claude'), fakeClaude(observed, { subtype: 'success', response: usageReply }), { mode: 0o700 })
   await readClaudeLimits(home, 'work')
   assert.equal(JSON.parse(await readFile(observed, 'utf8')).token, 'sk-ant-oat01-named_profile_token_value')
   await writeFile(path.join(home, '.credentials.json'), '{}')

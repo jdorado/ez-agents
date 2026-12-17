@@ -1,6 +1,7 @@
-import { execFile, spawn } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { lstat, readFile } from 'node:fs/promises'
 import { join } from 'node:path'
+import { claudeControl } from './claude-control.js'
 import { authProfileStatus, installed, type AuthProfileStatus } from './ai.js'
 import { claudeAuthEnvironment, cliHome, hostLoginScopes } from './auth-profile.js'
 import { executorEnvironment, executorInvocation } from './executor.js'
@@ -12,7 +13,7 @@ import { quotaBlockedUntil, type SetupHealth } from './setup-fallback.js'
 // credential: each client runs with its own bound home. Only percentages,
 // clocks, scope names and short status words are projected, with an optional
 // saved Claude or Codex email for a private owner chat.
-export type UsageWindow = { label: string; usedPercent: number; resetsAt?: number; resetsText?: string }
+export type UsageWindow = { label: string; usedPercent: number; resetsAt?: number }
 export type UsageReaders = {
   codex: (home: string) => Promise<UsageWindow[]>
   codexEmail?: (home: string) => Promise<string | undefined>
@@ -84,35 +85,34 @@ export const readCodexEmail = async (home: string, timeoutMs = 10_000): Promise<
   return account?.type === 'chatgpt' ? cleanEmail(account.email) : undefined
 }
 
-// `claude -p /usage` is a local client command: no model turn, no tokens. It
-// prints lines like "Current session: 15% used · resets Oct 31 at 11:50am
-// (Asia/Dubai)"; the session window is the 5h one. Only those lines are read,
-// and the free text in them is reduced to plain name and date characters.
+// Claude's `get_usage` control request is answered locally: no model turn, no
+// tokens. The session limit is the 5h window. The scoped model name is free
+// text from the client, reduced to plain name characters.
 const plain = (text: string): string => text.replace(/[^\w ,.:/()+-]/g, '')
-const claudeWindows = (text: string): UsageWindow[] => text.split('\n').flatMap(line => {
-  const match = line.match(/^Current (session|week)(?: \(([^)]{1,40})\))?: (\d{1,3}(?:\.\d+)?)% used(?: \S resets (.{1,60}))?$/)
-  if (!match) return []
-  const [, kind, scope, used, resets] = match
-  return [{ label: kind === 'session' ? '5h' : `7d${scope ? ` ${plain(scope).replace(/^all models$/i, 'all')}` : ''}`, usedPercent: percent(Number(used))!, ...(resets ? { resetsText: plain(resets) } : {}) }]
-})
+const claudeWindows = (usage: any): UsageWindow[] => {
+  if (usage?.rate_limits_available !== true || !Array.isArray(usage.rate_limits?.limits)) return []
+  return usage.rate_limits.limits.flatMap((limit: any): UsageWindow[] => {
+    const name = limit?.scope?.model?.display_name
+    const label = limit?.kind === 'session' ? '5h' : limit?.kind === 'weekly_all' ? '7d all'
+      : limit?.kind === 'weekly_scoped' && typeof name === 'string' && plain(name).trim() ? `7d ${plain(name).trim()}` : undefined
+    const usedPercent = percent(limit?.percent)
+    if (!label || usedPercent === undefined) return []
+    const resetsAt = Date.parse(limit.resets_at) / 1000
+    return [{ label, usedPercent, ...(Number.isFinite(resetsAt) ? { resetsAt } : {}) }]
+  })
+}
 
-// A long-lived setup token can only run models, so `/usage` has no limits for
-// it. When the home also keeps its own browser login, ask with that login:
-// limits belong to the account, and `/usage` runs no model turn.
+// A long-lived setup token can only run models, so it has no limits. When the
+// home also keeps its own browser login, ask with that login: limits belong to
+// the account.
 export const readClaudeLimits = async (home: string, authProfile?: string, timeoutMs = 20_000): Promise<UsageWindow[]> => {
   const auth = await claudeAuthEnvironment(home, authProfile).catch(() => { throw new UsageError('login unreadable') })
   if (await lstat(join(home, '.credentials.json')).then(() => true, () => false)) delete auth.CLAUDE_CODE_OAUTH_TOKEN
-  const { command, args } = executorInvocation('claude', ['-p', '/usage', '--output-format', 'json', '--no-session-persistence'])
-  return new Promise((resolve, reject) => {
-    const child = execFile(command, args, { cwd: home, env: { ...executorEnvironment(), ...auth }, timeout: timeoutMs, maxBuffer: 1024 * 1024 }, (error, stdout) => {
-      if (error) return reject(new UsageError((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'Claude unavailable' : 'usage unavailable'))
-      let result: any
-      try { result = JSON.parse(String(stdout)) } catch {}
-      if (typeof result?.result !== 'string' || result.is_error) return reject(new UsageError('usage unavailable'))
-      resolve(claudeWindows(result.result))
-    })
-    child.stdin?.end()
-  })
+  try {
+    return claudeWindows(await claudeControl('get_usage', { ...executorEnvironment(), ...auth }, home, timeoutMs))
+  } catch (error) {
+    throw new UsageError((error as NodeJS.ErrnoException).code === 'ENOENT' ? 'Claude unavailable' : 'usage unavailable')
+  }
 }
 
 const defaultReaders: UsageReaders = { codex: readCodexLimits, codexEmail: readCodexEmail, claude: readClaudeLimits }
@@ -134,14 +134,11 @@ const remaining = (ms: number): string => {
   const minutes = Math.max(0, Math.round(ms / 60_000)), days = Math.floor(minutes / 1440), hours = Math.floor(minutes % 1440 / 60)
   return days ? `${days}d ${hours}h` : hours ? `${hours}h ${minutes % 60}m` : `${minutes}m`
 }
-// Reset times are UTC unless the provider supplies another zone.
-const shortReset = (text: string): string => text.replace(/ at /, ' ').replace(/\s*\(UTC\)$/, '')
 
 const windowLine = (window: UsageWindow, now: number): string => {
   const left = Math.round(100 - window.usedPercent)
-  const reset = window.resetsAt !== undefined
-    ? window.resetsAt * 1000 > now ? `in ${remaining(window.resetsAt * 1000 - now)}` : 'reset due'
-    : window.resetsText ? shortReset(window.resetsText) : ''
+  const reset = window.resetsAt === undefined ? ''
+    : window.resetsAt * 1000 > now ? `in ${remaining(window.resetsAt * 1000 - now)}` : 'reset due'
   const label = window.label === '7d all' ? '7d' : window.label
   return escapeHtml(`${label} · ${left}%${reset ? ` · ${reset}` : ''}`)
 }
@@ -194,7 +191,7 @@ export const usageReport = async (controlDir: string, health: SetupHealth = {},
     return { rank, html: lines.join('\n') }
   }))
   sections.sort((first, second) => first.rank - second.rank)
-  let report = '<b>Usage</b> · % left · resets UTC'
+  let report = '<b>Usage</b> · % left · time to reset'
   for (const section of sections) {
     // Telegram rejects replies over 4096 characters. Drop whole account sections.
     if (report.length + section.html.length + 2 > 4000) { report += '\n\n…'; break }

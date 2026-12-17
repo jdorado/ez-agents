@@ -6,6 +6,7 @@ import { promisify } from 'node:util'
 import { homedir } from 'node:os'
 import { join, delimiter } from 'node:path'
 import { CliUnavailableError, executorEnvironment, executorInvocation, executorKey, resolveExecutor } from './executor.js'
+import { claudeControl, type ClaudeControl } from './claude-control.js'
 import { desktopCodexPath } from './desktop-bridge.js'
 import { AUTH_PROFILE_CLIS, claudeAuthEnvironment, cliHome, credentialFiles, isAuthProfile, listAuthProfiles } from './auth-profile.js'
 
@@ -171,27 +172,31 @@ export const readCodexCatalog = async (codexHome: string, run?: (args: string[],
   try { return JSON.parse(await readFile(join(codexHome, 'models_cache.json'), 'utf8')) } catch { return {} }
 }
 
-// Claude has no catalog command; its installed help is the native metadata for
-// the selectable model aliases and effort levels. No session or inference runs.
-// Unparseable or unavailable help keeps the client default, never guessed names.
-export const claudeCatalogModels = async (run?: (args: string[]) => Promise<string>): Promise<ModelChoice[]> => {
-  const fallback = [{ cli: 'claude', name: 'claude · client default', efforts: [] as string[] }]
-  let help: string
+// Claude answers its `initialize` control request with the model aliases the
+// agent's login can select and each one's effort levels: no session or inference
+// runs. A failed read keeps the client default only, never guessed names.
+// The list changes only with the installed client or the login, and a read
+// starts the whole client, so the host's 30 s catalog refresh reuses a
+// successful one for ten minutes.
+const claudeCatalogs = new Map<string, { at: number; models: ModelChoice[] }>()
+export const claudeCatalogModels = async (controlDir?: string, control: ClaudeControl = claudeControl): Promise<ModelChoice[]> => {
+  const cached = control === claudeControl ? claudeCatalogs.get(controlDir ?? '') : undefined
+  if (cached && Date.now() - cached.at < 600_000) return cached.models
+  const choice = (entry: any): ModelChoice => ({ cli: 'claude', ...(entry.value === 'default' ? {} : { model: entry.value }),
+    name: entry.value === 'default' ? 'claude · client default' : `claude · ${entry.value}`,
+    efforts: (Array.isArray(entry.supportedEffortLevels) ? entry.supportedEffortLevels : []).filter(safe).filter((level: string) => allowedEffort(level, undefined, 'claude')) })
+  let models: unknown
   try {
-    help = run ? await run(['--help']) : await (async () => {
-      const invocation = executorInvocation('claude', ['--help'])
-      return (await promisify(execFile)(invocation.command, invocation.args, { env: executorEnvironment(), timeout: 8000, maxBuffer: 1024 * 1024 })).stdout
-    })()
-  } catch { return fallback }
-  const option = (flag: string) => help.split(/\r?\n(?=\s*(?:-\w, )?--)/).find((block) => block.trimStart().replace(/^-\w, /, '').startsWith(`${flag} `))?.replace(/\s+/g, ' ') ?? ''
-  const aliases = [...(option('--model').match(/\(e\.g\. ([^)]*)\)/)?.[1] ?? '').matchAll(/'([a-z][a-z0-9-]{0,31})'/g)].map((match) => match[1])
-  const levels = (option('--effort').match(/\(([a-z][a-z0-9, -]*)\)\s*$/)?.[1] ?? '').split(',').map((level) => level.trim())
-    .filter((level) => safe(level) && allowedEffort(level, undefined, 'claude'))
-  if (!aliases.length) return fallback
-  return [...fallback, ...[...new Set(aliases)].map((alias) => ({ cli: 'claude', model: alias, name: `claude · ${alias}`, efforts: levels }))]
+    models = (await control('initialize', { ...executorEnvironment(), ...(controlDir ? await claudeAuthEnvironment(cliHome(controlDir, 'claude')) : {}) })).models
+  } catch { return [choice({ value: 'default' })] }
+  const listed = (Array.isArray(models) ? models : []).filter(entry => safe(entry?.value))
+  const entries = [...new Map(listed.map(entry => [entry.value, entry])).values()]
+  const catalog = [choice(entries.find(entry => entry.value === 'default') ?? { value: 'default' }), ...entries.filter(entry => entry.value !== 'default').map(choice)]
+  if (control === claudeControl && entries.length) claudeCatalogs.set(controlDir ?? '', { at: Date.now(), models: catalog })
+  return catalog
 }
 
-export const readModels = async (home = homedir(), available = installed, codexHome = join(home, '.codex'), opencodeRunner?: (args: string[]) => Promise<string>, opencodeDataHome?: string, opencodeAllowlist?: string[], curationDir?: string, codexRunner?: (args: string[], env: NodeJS.ProcessEnv) => Promise<string>, claudeRunner?: (args: string[]) => Promise<string>): Promise<ModelChoice[]> => {
+export const readModels = async (home = homedir(), available = installed, codexHome = join(home, '.codex'), opencodeRunner?: (args: string[]) => Promise<string>, opencodeDataHome?: string, opencodeAllowlist?: string[], curationDir?: string, codexRunner?: (args: string[], env: NodeJS.ProcessEnv) => Promise<string>, claudeRunner?: ClaudeControl): Promise<ModelChoice[]> => {
   const models: ModelChoice[] = []
   const record = (value: unknown): Record<string, unknown> =>
     value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
@@ -224,7 +229,7 @@ export const readModels = async (home = homedir(), available = installed, codexH
     }))
     models.push(...(desktop.length ? desktop : [{ cli: 'codex-gui', name: 'codex-gui · desktop', efforts: [] }]))
   }
-  if (await available('claude')) models.push(...await claudeCatalogModels(claudeRunner))
+  if (await available('claude')) models.push(...await claudeCatalogModels(curationDir, claudeRunner))
   // Antigravity runs its signed-in default; specific models are owner-curated.
   if (await available('agy')) models.push({ cli: 'agy', name: 'agy · client default', efforts: [] })
   const allow = opencodeAllowlist ?? opencodeProviderAllowlist()

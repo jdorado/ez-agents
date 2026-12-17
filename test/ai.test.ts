@@ -586,28 +586,27 @@ test('a new model choice at the saved AI cap replaces the oldest unused choice',
   } finally { await rm(dir, {recursive:true, force:true}) }
 })
 
-test('Claude catalog projects only aliases and efforts from the installed native help', async () => {
-  const help = `Options:
-  --effort <level>                      Effort level for the current session
-                                        (low, medium, high, xhigh, max)
-  --model <model>                       Model for the current session. Provide
-                                        an alias for the latest model (e.g.
-                                        'fable', 'opus', or 'sonnet') or a
-                                        model's full name.
-  -n, --name <name>                     Set a display name ('ignored')
-`
-  const calls: string[][] = []
+test('Claude catalog projects the models and efforts the native client reports', async () => {
+  const levels = ['low', 'medium', 'high', 'xhigh', 'max']
+  const reply = { models: [
+    { value: 'default', displayName: 'Default', supportedEffortLevels: levels },
+    { value: 'haiku', displayName: 'Haiku' },
+    { value: 'claude-opus-4-6', displayName: 'Opus 4.6', supportedEffortLevels: ['low', 'high', 'max', 'bad level'] },
+    { value: 'claude-fable-5[1m]', displayName: 'Fable 1M', supportedEffortLevels: levels },
+  ] }
+  const calls: unknown[][] = []
   const models = await readModels('/nonexistent', async cli => cli === 'claude', undefined, undefined, undefined, undefined, undefined, undefined,
-    async (args) => { calls.push(args); return help })
-  assert.deepEqual(calls, [['--help']])
+    async (...args) => { calls.push(args); return reply })
+  assert.deepEqual(calls.map(call => call[0]), ['initialize'])
   assert.deepEqual(models, [
-    { cli: 'claude', name: 'claude · client default', efforts: [] },
-    ...['fable', 'opus', 'sonnet'].map(model => ({ cli: 'claude', model, name: `claude · ${model}`, efforts: ['low', 'medium', 'high', 'xhigh', 'max'] })),
+    { cli: 'claude', name: 'claude · client default', efforts: levels },
+    { cli: 'claude', model: 'haiku', name: 'claude · haiku', efforts: [] },
+    { cli: 'claude', model: 'claude-opus-4-6', name: 'claude · claude-opus-4-6', efforts: ['low', 'high', 'max'] },
   ])
-  for (const unavailable of [async () => { throw new Error('not runnable') }, async () => 'Usage: claude'])
-    assert.deepEqual(await readModels('/nonexistent', async cli => cli === 'claude', undefined, undefined, undefined, undefined, undefined, undefined, unavailable),
-      [{ cli: 'claude', name: 'claude · client default', efforts: [] }])
-  await validateSelection({ id: 'c', name: 'c', cli: 'claude', model: 'opus', effort: 'xhigh' }, models, async () => true)
+  const unavailable = [{ cli: 'claude', name: 'claude · client default', efforts: [] }]
+  for (const failing of [async () => { throw new Error('not runnable') }, async () => ({})])
+    assert.deepEqual(await readModels('/nonexistent', async cli => cli === 'claude', undefined, undefined, undefined, undefined, undefined, undefined, failing), unavailable)
+  await validateSelection({ id: 'c', name: 'c', cli: 'claude', model: 'haiku' }, models, async () => true)
   await assert.rejects(validateSelection({ id: 'c', name: 'c', cli: 'claude', model: 'opus-guess' }, models, async () => true), /not in the installed client catalog/)
 })
 

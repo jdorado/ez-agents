@@ -77,7 +77,8 @@ test('isolated AI CLI ignores a legacy host catalog and discovers its own Sonnet
   await mkdir(path.join(controlDir,'host-executor'),{recursive:true});await mkdir(binDir)
   const stale=JSON.stringify([{cli:'codex',model:'host-only',name:'Host only',efforts:[]}])
   await writeFile(path.join(controlDir,'host-executor','models.json'),stale)
-  await writeFile(path.join(binDir,'claude'),"#!/bin/sh\nprintf '%s\n' \"  --model <model> Model (e.g. 'sonnet', 'opus')\" \"  --effort <level> Effort (low, high)\"\n",{mode:0o700})
+  const reply=JSON.stringify({type:'control_response',response:{subtype:'success',request_id:'ID',response:{models:[{value:'default',supportedEffortLevels:['low','high']},{value:'sonnet',supportedEffortLevels:['low','high']}]}}})
+  await writeFile(path.join(binDir,'claude'),`#!${process.execPath}\nprocess.stdin.once('data',d=>console.log(${JSON.stringify(reply)}.replace('ID',JSON.parse(d).request_id)))\n`,{mode:0o700})
   const env={...process.env,HOME:root,PATH:binDir,EZ_CONTROL_DIR:controlDir,EZ_ISOLATION:'isolated',EZ_EXECUTOR_TRANSPORT:'local'}
   const bin=fileURLToPath(new URL('../bin/ezenciel-agents-ai.mjs',import.meta.url))
   const result=spawnSync(process.execPath,[bin,'list'],{env,encoding:'utf8'})
