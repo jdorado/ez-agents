@@ -55,7 +55,8 @@ jobs:
           node-version: 22
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - run: pnpm run upgrade:check
+      # 0.101.0's updater cannot prepare any update (#420); agents run 0.100.0's. Remove once 0.102.0 is latest.
+      - run: pnpm run upgrade:check @jc_stack/ez-agents@0.100.0
 
   docker:
     runs-on: ubuntu-latest
