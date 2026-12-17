@@ -116,7 +116,7 @@ export async function migrateLedger({ deployment } = {}) {
 // Third-party releases are held this long (pnpm-workspace.yaml, docker/engine-pnpm-workspace.yaml and the
 // Dockerfile global rc carry the same value; test/install-json.test.mjs keeps them equal).
 export const minimumReleaseAgeMinutes=10080;
-// Newest stable Codex published at least the hold ago; dist-tag latest ignores age.
+// Highest stable Codex published at least the hold ago (a later backport patch never wins); dist-tag latest ignores age.
 export async function latestCodexVersion(invoke,manager={command:"npm",args:[]},now=Date.now()) {
   const output=await invoke(manager.command,[...manager.args,'view','@openai/codex','time','--json','--registry','https://registry.npmjs.org/'],{stdoutOnly:true});
   let times;
@@ -124,9 +124,9 @@ export async function latestCodexVersion(invoke,manager={command:"npm",args:[]},
   if(!times||typeof times!=='object'||Array.isArray(times))throw Error('Invalid latest Codex version');
   const cutoff=now-minimumReleaseAgeMinutes*60000;
   const mature=Object.entries(times).filter(([version,published])=>/^\d+\.\d+\.\d+$/.test(version)&&Date.parse(published)<=cutoff)
-    .sort((x,y)=>Date.parse(x[1])-Date.parse(y[1]));
+    .map(([version])=>version.split('.').map(Number)).sort((x,y)=>x[0]-y[0]||x[1]-y[1]||x[2]-y[2]);
   if(!mature.length)throw Error('Invalid latest Codex version');
-  return mature.at(-1)[0];
+  return mature.at(-1).join('.');
 }
 async function fingerprintOf(source,invoke) {
   const listing=JSON.parse(await invoke('npm',['pack','--dry-run','--ignore-scripts','--json'],{cwd:source}));

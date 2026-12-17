@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { run, latestCodexVersion, minimumReleaseAgeMinutes } from '../src/install-tools.mjs';
 
 test('Codex discovery parses stdout and retains failure diagnostics',async()=>{
-  const now=Date.parse('2026-12-17T12:00:00Z'),times={created:'2025-01-01T00:00:00Z',modified:'2026-12-17T00:00:00Z','0.160.1':'2026-12-10T11:59:00Z','0.161.0':'2026-12-10T12:01:00Z','0.162.0-alpha.1':'2026-11-01T00:00:00Z','0.159.0':'2026-12-01T00:00:00Z'};
+  const now=Date.parse('2026-12-17T12:00:00Z'),times={created:'2025-01-01T00:00:00Z',modified:'2026-12-17T00:00:00Z','0.160.1':'2026-12-10T11:59:00Z','0.161.0':'2026-12-10T12:01:00Z','0.162.0-alpha.1':'2026-11-01T00:00:00Z','0.159.0':'2026-12-01T00:00:00Z','0.158.5':'2026-12-10T11:59:30Z'};
   const script=`process.stdout.write(${JSON.stringify(JSON.stringify(times))}+'\\n');process.stderr.write('package manager notice\\n');`;
   const invoke=(command,args,options)=>{
     assert.equal(command,'pnpm');
