@@ -66,10 +66,11 @@ environment and the execution-bound `CODEX_HOME`; discovery starts no session
 or inference. Only visible model names and supported efforts are projected.
 Unavailable discovery retains the native cache. The installed native version
 still owns which models it advertises; Core never guesses newly released aliases.
-Grok/Codex/OpenCode/Claude support explicit listed model/effort choices. Claude has
-no catalog command, so the installed `claude --help` is its native metadata: the
-documented model aliases and `--effort` levels are listed alongside the client
-default; unparseable help keeps the client default only. A versioned model name (for example
+Grok/Codex/OpenCode/Claude support explicit listed model/effort choices. Claude
+answers its local `initialize` control request (stream-json, no model turn) with the
+models the login can select and each one's effort levels; they are listed alongside
+the client default. A failed read keeps the client default only. Values that are not
+plain names (for example a `[1m]` variant) are not offered. A versioned model name (for example
 `claude-sonnet-5-5`) is offered by adding a `claude` entry to the agent's curated
 `control/ai-models.json`; the alias `sonnet` always means the client's current Sonnet. Other installed clients
 offer their own default only in this slice. OpenCode lists the installed `opencode models`

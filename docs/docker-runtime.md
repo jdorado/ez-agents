@@ -363,7 +363,7 @@ limits on demand: percent left and reset time per window, plus any saved quota
 block. Each login has a bold title and a short line per quota window, with a
 blank line between logins. The report sorts by status: 🔴 blocked or under 20%
 left, 🟠 logged out, ⚪ unavailable, 🟡 under 50%, 🟢 ok.
-Reset times are UTC unless a row names another zone. A default login appears
+Each row shows the time left until its window resets. A default login appears
 when it has credentials or the host reports it signed in. In private owner chats, Claude profiles with a saved browser-login
 email and Codex ChatGPT logins show the email beside the profile name, even if
 usage is unavailable. The `browser` label on a setup-token account identifies
@@ -371,8 +371,8 @@ the source of its saved email and any usage figures. Group reports and API-key
 logins use the profile name in place of the email.
 Each client answers for its own bound home, and Ez never stores, copies
 or prints the credential. Codex limits and email come from that home's
-`codex app-server` (`account/rateLimits/read`, `account/read`); Claude limits from `claude -p /usage`, a local
-client command that spends no model tokens and prints the session (5h) and
+`codex app-server` (`account/rateLimits/read`, `account/read`); Claude limits from the client's local `get_usage`
+control request, which spends no model tokens and returns the session (5h) and
 weekly percentages with their reset times. A login the client cannot report
 for (for example an API-key login) shows `Quota unavailable`. The report shows `Logged out` when the client needs a new
 login. Ez reads limits for setup-token profiles through the home's browser
