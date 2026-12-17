@@ -465,6 +465,18 @@ export async function removeCommandContainer(container,execute=run) {
   throw Error(`Command container cleanup failed: ${cleanup.stderr||cleanup.stdout}`);
 }
 
+// Call containers never started (broker died between create and start) stay
+// Created forever. Run only where no call of this broker can be in flight.
+export async function reclaimStrandedCalls(home,execute=run) {
+  const r=await registry(home);
+  for(const record of Object.values(r.plugins)) {
+    const listed=await execute(['container','ls','--all','--quiet','--no-trunc','--filter',`label=com.docker.compose.project=${record.project}`,'--filter','label=com.docker.compose.oneoff=True','--filter','status=created','--format','{{.Names}}'],{capture:true});
+    if(listed.code)continue;
+    for(const name of listed.stdout.split('\n').map(n=>n.trim()).filter(Boolean))
+      if(name.startsWith(`${record.project}-call-`))await removeCommandContainer(name,execute);
+  }
+}
+
 async function checked(args) {
   const r=await run(args,{capture:true});if(r.code) throw Error(r.stderr||r.stdout||`Docker failed (${r.code})`);return r.stdout;
 }

@@ -1150,3 +1150,11 @@ test('executor archive extracts its exact private binding without host ownership
  const extracted=path.join(root,'executor.json');assert.deepEqual(await read(extracted),binding);assert.equal((await fs.stat(extracted)).mode&0o777,0o440);
  for(const invalid of [-1,NaN,1.5,'1000',0o10000000])assert.throws(()=>executorBindingArchive(binding,invalid),/Invalid executor group/);
 });
+test('plugin status ignores one-off call containers',async t=>{
+ const f=await fixture(t,'plugin'),id='a'.repeat(64),image='sha256:'+'b'.repeat(64);
+ const run=async(c,args)=>{
+  if(args.includes('ps'))return JSON.stringify([{Service:'sample',State:'running',ID:id,Labels:'com.docker.compose.service=sample'},{Service:'sample',State:'created',ID:'c'.repeat(64),Labels:'a=b,com.docker.compose.oneoff=True'}]);
+  return image;
+ };
+ assert.equal((await runtimeStatus(f.home,run)).plugins[0].state,'running');
+});

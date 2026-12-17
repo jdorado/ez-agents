@@ -7,7 +7,7 @@ import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { spawn } from 'node:child_process';
 import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
-import { prepareCommand, registry, run as dockerRun, stewardOwned, publishBrokerPlugins } from './plugins/manager.mjs';
+import { prepareCommand, registry, run as dockerRun, stewardOwned, publishBrokerPlugins, reclaimStrandedCalls } from './plugins/manager.mjs';
 import { taskCommandAllowed } from './plugins/exposure.mjs';
 import { writeAtomic } from './atomic-write.mjs';
 
@@ -354,6 +354,7 @@ export async function servePluginBroker(binding, signal = new AbortController().
     await fs.rm(binding.socket);
   } catch (error) { if (error.code !== 'ENOENT') throw error; }
   await refreshBrokerPlugins(binding).catch(() => {});
+  await reclaimStrandedCalls(binding.home).catch(() => {});
   const admissions = new Map();
   const server = createServer({ allowHalfOpen: true }, socket => {
     let buffer = '', handled = false;
