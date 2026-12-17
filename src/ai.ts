@@ -192,7 +192,7 @@ export const claudeCatalogModels = async (controlDir?: string, control: ClaudeCo
   const listed = (Array.isArray(models) ? models : []).filter(entry => safe(entry?.value))
   const entries = [...new Map(listed.map(entry => [entry.value, entry])).values()]
   const catalog = [choice(entries.find(entry => entry.value === 'default') ?? { value: 'default' }), ...entries.filter(entry => entry.value !== 'default').map(choice)]
-  if (control === claudeControl) claudeCatalogs.set(controlDir ?? '', { at: Date.now(), models: catalog })
+  if (control === claudeControl && entries.length) claudeCatalogs.set(controlDir ?? '', { at: Date.now(), models: catalog })
   return catalog
 }
 
