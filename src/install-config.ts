@@ -1,9 +1,10 @@
-import { lstat, readFile, rename, rm, writeFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { lstat, readFile } from 'node:fs/promises'
+
 import path from 'node:path'
 import { parseEnv } from 'node:util'
 import { initializeWorkspace } from './workspace.js'
 import { resolveExecutor } from './executor.js'
+import { writeAtomic } from './atomic-write.mjs'
 
 const inside = (parent: string, child: string) => {
   const relative = path.relative(parent, child)
@@ -45,11 +46,7 @@ export const configureInstallation = async (directory: string, cli: string, toke
     return `${key}=${quote}${value}${quote}\n`
   }).join('')
   const created = await initializeWorkspace(workspace, purposeFile)
-  const temporary = `${envFile}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' })
-    await rename(temporary, envFile)
-  } finally { await rm(temporary, { force: true }) }
+  await writeAtomic(envFile, content)
   return { workspace, controlDir, envFile, executor, created,
     tokenConfigured: Boolean(configured.TELEGRAM_BOT_TOKEN),
     next: configured.TELEGRAM_BOT_TOKEN ? 'verify executor tools, start relay, and pair owner' : 'connect Telegram with the owner\u2019s BotFather token' }

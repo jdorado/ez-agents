@@ -9,6 +9,7 @@ import { StringDecoder } from 'node:string_decoder';
 import { fileURLToPath } from 'node:url';
 import { prepareCommand, registry, run as dockerRun, stewardOwned, publishBrokerPlugins } from './plugins/manager.mjs';
 import { taskCommandAllowed } from './plugins/exposure.mjs';
+import { writeAtomic } from './atomic-write.mjs';
 
 const MAX_FRAME = 4 * 1024 * 1024;
 const MAX_ARGS = 100;
@@ -157,9 +158,7 @@ const writeReceipt = async (binding, receipt) => {
   await stewardOwned(receipts);
   await stewardOwned(directory);
   const file = path.join(directory, `${receipt.receiptId}.json`);
-  const temporary = `${file}.${randomUUID()}.tmp`;
-  await fs.writeFile(temporary, JSON.stringify(receipt, null, 2) + '\n', { mode: 0o600, flag: 'wx' });
-  await fs.rename(temporary, file);
+  await writeAtomic(file, JSON.stringify(receipt, null, 2) + '\n');
   await stewardOwned(file);
   return file;
 };

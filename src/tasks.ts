@@ -1,5 +1,6 @@
-import { mkdir, readFile, readdir, rename, writeFile, unlink } from 'node:fs/promises'
+import { mkdir, readFile, readdir, unlink } from 'node:fs/promises'
 import { join } from 'node:path'
+import { writeAtomic } from './atomic-write.mjs'
 import { randomUUID, randomBytes, createHash } from 'node:crypto'
 import { ControlStore, sameOwner, ownerId, ownerEpoch, type Owner } from './control-state.js'
 import { ApprovalStore } from './approval.js'
@@ -69,11 +70,7 @@ const scopedTask = (task: Task) => task.waitForIncoming === true && task.anyConv
   validPublicBudget(task.publicBudget) && Array.isArray(task.seenEvents) && task.seenEvents.length <= task.limits.total && task.seenEvents.every(applicationId) &&
   Array.isArray(task.contextReceipts) && task.contextReceipts.length <= 100 &&
   (task.contextCapability === undefined || !!task.capabilities?.some(item => item.id === task.contextCapability && item.access === 'read' && !takesInput(item)))
-export async function atomicTaskFile(file: string, value: unknown) {
-  const temporary = `${file}.${randomUUID()}.tmp`
-  await writeFile(temporary, JSON.stringify(value), { mode: 0o600, flag: 'wx' })
-  await rename(temporary, file)
-}
+export const atomicTaskFile = (file: string, value: unknown) => writeAtomic(file, JSON.stringify(value))
 // One mutation chain per control directory, shared by every Tasks instance in this
 // process: application events, owner calls and worker calls edit the same records.
 const chains = new Map<string, Promise<unknown>>()

@@ -5,6 +5,7 @@ import path from 'node:path'
 import { isPreset, persistedPreset, presetProvider, resolveFallbacks, sameChoice, sameEngine, type AiPreset, type ExecutionChoice, type ModelChoice } from './ai.js'
 import { isAuthProfile } from './auth-profile.js'
 import { quotaScope, quotaBlockedUntil, quotaCategory, validSetupHealth, type SetupAttempt, type SetupHealth } from './setup-fallback.js'
+import { writeAtomic } from './atomic-write.mjs'
 
 export type Owner = {
   id?: string
@@ -269,9 +270,7 @@ export class ControlStore {
     } catch (error: unknown) {
       if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error
     }
-    const temporary = `${this.statePath}.${process.pid}.tmp`
-    await writeFile(temporary, serialized, { mode: 0o600 })
-    await rename(temporary, this.statePath)
+    await writeAtomic(this.statePath, serialized)
   }
 
   private prune(state: ControlState): ControlState {

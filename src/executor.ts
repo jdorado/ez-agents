@@ -15,6 +15,7 @@ import { macosWorkspaceProfile, workspaceSiblingDenies } from './workspace-confi
 import { Scripts, type ScriptRunRef } from './scripts.js'
 import { carryClaudeSession, claudeAuthEnvironment, cliHome, provisionedHome } from './auth-profile.js'
 import { isHostRunId } from './host-executor-protocol.js'
+import { writeAtomic } from './atomic-write.mjs'
 
 const hostCancelFiles = new WeakMap<ChildProcess, string>()
 const hostCancelFile = (controlDir: string, runId: string): string => {
@@ -35,8 +36,7 @@ const agyInput = (text: string) => JSON.stringify({ event: 'user', message: { co
 // An unclaimed request is withdrawn, so input is steered or queued, never both.
 const steerHostJob = (controlDir: string, runId: string) => async (text: string): Promise<boolean> => {
   const base = hostCancelFile(controlDir, runId).slice(0, -'.cancel'.length) + '.steer-' + randomUUID()
-  await writeFile(base + '.tmp', text, { mode: 0o600, flag: 'wx' })
-  await rename(base + '.tmp', base + '.json')
+  await writeAtomic(base + '.json', text)
   const acknowledged = async (ms: number): Promise<boolean | undefined> => {
     for (const end = Date.now() + ms; Date.now() < end; await new Promise(resolve => setTimeout(resolve, 100))) {
       const ack = await readFile(base + '.ack', 'utf8').catch(() => undefined)
@@ -57,8 +57,7 @@ export const steerHostRequests = async (directory: string, runId: string, child:
     const base = path.join(directory, file.slice(0, -'.json'.length))
     try { await rename(base + '.json', base + '.claimed') } catch { continue }
     const accepted = await steerJob(child, await readFile(base + '.claimed', 'utf8')).catch(() => false)
-    await writeFile(base + '.ack.tmp', accepted ? '1' : '0', { mode: 0o600 })
-    await rename(base + '.ack.tmp', base + '.ack')
+    await writeAtomic(base + '.ack', accepted ? '1' : '0')
     await rm(base + '.claimed', { force: true })
   }
 }
@@ -722,13 +721,10 @@ export const terminateJob = (child: ChildProcess, inspect = processSnapshot): Pr
     if (cancelFile) {
       // The observer may still be loading, or unable to handle a signal. Commit
       // the native worker's stop request before terminating that observer.
-      const temporary = cancelFile + '.' + process.pid + '.' + randomUUID() + '.tmp'
       try {
         await mkdir(path.dirname(cancelFile), { recursive: true, mode: 0o700 })
-        await writeFile(temporary, '', { mode: 0o600, flag: 'wx' })
-        await rename(temporary, cancelFile)
+        await writeAtomic(cancelFile, '')
       } catch (error) {
-        await rm(temporary, { force: true }).catch(() => {})
         console.error('Cannot request host executor cancellation; observer remains active', error)
         return false
       }

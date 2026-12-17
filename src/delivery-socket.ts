@@ -2,7 +2,7 @@ import { sameOwner } from './control-state.js'
 import { ApplicationBindings } from './application-channel.js'
 import { createServer, type Server, type Socket } from 'node:net'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
-import { rename, rm, writeFile } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import path from 'node:path'
 import { callDeliverySocket as callSocket, deliverySocketAlive as socketAlive, deliverySocketPath } from './delivery-socket-client.mjs'
 import { RunStore, sentOutbox, type RunRecord } from './runs.js'
@@ -15,6 +15,7 @@ import {Tasks} from './tasks.js'
 import { runEvidence, type EvidenceOptions } from './run-evidence.js'
 import { runningWork } from './running-work.js'
 import { adminFaultFromReceipt, reportAdminFaultOnce, type AdminFault } from './admin-fault.js'
+import { writeAtomic } from './atomic-write.mjs'
 
 // Stateless pipe transport. The relay owns the runs/outbox ledger in process
 // memory; engine children, plugin children and the host executor reach it
@@ -183,9 +184,7 @@ export const serveDeliverySocket = async (
     tcp = listener
     endpoint = { host: '127.0.0.1', port: address.port, token }
     const file = path.join(controlDir, endpointFile)
-    const temporary = `${file}.${process.pid}.tmp`
-    await writeFile(temporary, JSON.stringify(endpoint), { mode: 0o600 })
-    await rename(temporary, file)
+    await writeAtomic(file, JSON.stringify(endpoint))
   }
   const tcpServer = tcp
   const tcpEndpoint = endpoint

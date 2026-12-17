@@ -1,7 +1,8 @@
 import { createServer, type Server, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createHash, randomUUID, timingSafeEqual } from 'node:crypto'
-import { mkdir, readFile, writeFile, rename, open, unlink, stat, chown } from 'node:fs/promises'
+import { mkdir, readFile, open, unlink, stat, chown } from 'node:fs/promises'
 import { join, dirname } from 'node:path'
+import { writeAtomic } from './atomic-write.mjs'
 import { ControlStore, sessionTitle, telegramOwner, type ControlGuard, type Owner, type SessionState, sameOwner, validOwner, ownerId, ownerEpoch } from './control-state.js'
 import { RunStore, type RunRecord, type OutboxItem } from './runs.js'
 import { ownsRun } from './identity.js'
@@ -29,13 +30,11 @@ export function validateApplicationRegistration(id: string, token: string | null
 // Administration commands may run as root inside the relay container. Keep the
 // state file's existing owner (the directory's for a first file) so the relay can read it.
 async function writeBindings(file: string, bindings: Binding[]) {
-  const owner = await stat(file).catch(() => stat(dirname(file))), temporary = `${file}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporary, JSON.stringify(bindings), { mode: 0o600, flag: 'wx' })
+  const owner = await stat(file).catch(() => stat(dirname(file)))
+  await writeAtomic(file, JSON.stringify(bindings), { prepare: async temporary => {
     const created = await stat(temporary)
     if (created.uid !== owner.uid || created.gid !== owner.gid) await chown(temporary, owner.uid, owner.gid)
-    await rename(temporary, file)
-  } finally { await unlink(temporary).catch(error => { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error }) }
+  } })
 }
 export class ApplicationBindings {
   constructor(private controlDir: string) {}

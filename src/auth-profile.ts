@@ -1,4 +1,4 @@
-import { copyFile, cp, lstat, mkdir, readdir, readFile, rename, stat } from 'node:fs/promises'
+import { copyFile, cp, lstat, mkdir, readdir, readFile, rename, rm, stat } from 'node:fs/promises'
 import path from 'node:path'
 
 // Owner-provisioned named credential homes beside the agent default binding.
@@ -100,8 +100,10 @@ export const carryClaudeSession = async (controlDir: string, home: string, sessi
   const source = path.join(newest.home, 'projects', newest.project), target = path.join(home, 'projects', newest.project)
   await mkdir(target, { recursive: true, mode: 0o700 })
   const temporary = path.join(target, `${sessionId}.jsonl.${process.pid}.tmp`)
-  await copyFile(path.join(source, `${sessionId}.jsonl`), temporary)
-  await rename(temporary, path.join(target, `${sessionId}.jsonl`))
+  try {
+    await copyFile(path.join(source, `${sessionId}.jsonl`), temporary)
+    await rename(temporary, path.join(target, `${sessionId}.jsonl`))
+  } finally { await rm(temporary, { force: true }) }
   // Session-side files (subagent transcripts, persisted tool results) when present.
   await cp(path.join(source, sessionId), path.join(target, sessionId), { recursive: true, force: true }).catch((error: NodeJS.ErrnoException) => {
     if (error.code !== 'ENOENT') throw error

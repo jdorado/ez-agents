@@ -43,8 +43,8 @@ export async function recoverNativeLease(home) {
 
 export async function workspaceLease(home,owner={kind:'plugin'}) {
   const file=path.join(home,'workspace-writer.lock'),temp=file+'.'+randomUUID()+'.tmp';
-  await fs.writeFile(temp,JSON.stringify({...owner,pid:process.pid}),{flag:'wx',mode:0o600});
   try {
+    await fs.writeFile(temp,JSON.stringify({...owner,pid:process.pid}),{flag:'wx',mode:0o600});
     for(let attempt=0;;attempt++) {
       try {await fs.link(temp,file);break;}catch(error){if(error.code!=='EEXIST')throw error;let prior;try {prior=await leaseOwner(file);}catch(error){if(error.code==='ENOENT')return undefined;throw error;}
         const container=!prior.alive&&attempt===0?await pluginContainerGone(prior.owner,file):false;
@@ -54,7 +54,7 @@ export async function workspaceLease(home,owner={kind:'plugin'}) {
         if(!prior.alive)throw Error('Stale workspace-writer.lock: inspect stopped owner and command containers, then restart for recovery');if(owner.kind==='native'&&prior.owner.kind==='native')return async()=>{};return undefined;}
     }
   }
-  finally {await fs.rm(temp);}
+  finally {await fs.rm(temp,{force:true});}
   return async()=>{await fs.rm(file);};
 }
 

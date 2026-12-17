@@ -108,7 +108,7 @@ round merely to seek more criticism, tests or hypothetical edge cases.
 
 ## 3. Crash-Safe Disk State
 - Persistent authority state (`ControlStore` owner/pairing/sessions/presets, application bindings, schedule definitions) stays in disk-backed JSON files. Run/outbox/inbox bookkeeping is relay memory reached through the delivery socket (`src/delivery-socket.ts`): a restart drops in-flight runs and queued deliveries by design, uncertain sends report unknown rather than success, and Telegram redelivery is the replay mechanism. The one exception: a graceful stop hands running host-transport runs, whose executors outlive the relay, to the next relay through private `control/run-handoff.json`; that relay adopts and watches them and never relaunches one. The live delivery socket also replaces the relay flock as the single-relay guard.
-- **Atomic write pattern:** Never write directly to a state file. Always write to a temporary file (`${target}.${process.pid}.tmp`) with mode `0o600`, then atomically `rename` it over the destination.
+- **Atomic write pattern:** Never write directly to a state file or hand-roll a temp-and-rename. Use `writeAtomic` from `src/atomic-write.mjs` (unique temp beside the target, mode `0o600`, optional `sync`/`exclusive`, `rename` into place); it removes the temp on any failure.
 - **Path sanitization:** Every ID parameter (`runId`, `outboxId`, `pairingId`) must be validated against `/^[a-zA-Z0-9_-]+$/` before being joined into paths. Never allow directory traversal (`..`).
 
 ## 4. Strict Subprocess Isolation & Secret Whitelisting

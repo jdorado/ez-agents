@@ -1,4 +1,5 @@
 import { sharedService, attachShared } from './shared.mjs';
+import { writeAtomic } from '../atomic-write.mjs';
 import { exposure, commandExposure } from './exposure.mjs';
 import { installedNativeHelp } from './native-tasks.mjs';
 import * as fs from 'node:fs/promises';
@@ -31,9 +32,7 @@ export async function privateDir(dir) {
   }
 }
 export async function atomic(file, value) {
-  const tmp = `${file}.${randomUUID()}.tmp`;
-  await fs.writeFile(tmp,JSON.stringify(value,null,2)+'\n',{mode:0o600,flag:'wx'});
-  await fs.rename(tmp,file);
+  await writeAtomic(file,JSON.stringify(value,null,2)+'\n');
   await stewardOwned(file);
 }
 // Files the broker creates as root must stay usable by the agent owner:

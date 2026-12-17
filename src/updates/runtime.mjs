@@ -1,5 +1,6 @@
 import { latestCodexVersion } from '../install-tools.mjs';
 import { sharedIdentity } from '../plugins/shared.mjs';
+import { writeAtomic } from '../atomic-write.mjs';
 import * as fs from 'node:fs/promises';
 import { createWriteStream } from 'node:fs';
 import path from 'node:path';
@@ -30,9 +31,6 @@ export function execute(command,args,options={}) {
     child.once('error',error=>{clearTimeout(timer);reject(error);});
     child.once('close',async code=>{clearTimeout(timer);try{await written;if(code!==0)throw Error(`${invocation.command} failed (${code}): ${output}`);resolve(options.stdoutOnly?stdout:output);}catch(error){reject(error);}});
   });
-}
-export async function textAtomic(file,text) {
-  const tmp=file+'.update.tmp';await fs.writeFile(tmp,text,{mode:0o600});await fs.rename(tmp,file);
 }
 export const pluginArgs = record => ['compose','--project-name',record.project,'--file',record.compose];
 export async function packageManager(root,run=execute) {
@@ -234,7 +232,7 @@ export async function perform(home,job,hooks) {
         try {
       await run('docker',[...relayArgs(config),'stop','relay']);await (hooks.preserveRuns ? hooks.retireHost() : hooks.stopHost());
       let env=oldEnv.split(job.previousRoot+path.sep).join(root+path.sep);env=envValue(env,'EZ_RELAY_IMAGE',image);
-      await textAtomic(envFile,env);
+      await writeAtomic(envFile,env);
       await bindUpdates(home,path.join(config.deploymentDir,'host-executor.json'),root);
       await hooks.startHost(root);
       await run('docker',[...relayArgs(config),'up','-d','--wait','--wait-timeout','90','--no-build','relay']);
@@ -300,7 +298,7 @@ export async function recover(home,job,hooks) {
         })().catch(()=>false);
         if(!retained)await run('docker',[...relayArgs(config),'stop','relay']);
         await (hooks.preserveRuns ? hooks.retireHost() : hooks.stopHost());
-        await textAtomic(path.join(config.deploymentDir,'docker.env'),job.rollback.env);
+        await writeAtomic(path.join(config.deploymentDir,'docker.env'),job.rollback.env);
         await bindUpdates(home,path.join(config.deploymentDir,'host-executor.json'),job.rollback.packageRoot);
         await hooks.startHost(job.rollback.packageRoot);
         if(!retained)await run('docker',[...relayArgs(config),'up','-d','--wait','--wait-timeout','90','--no-build','relay']);

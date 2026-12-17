@@ -1,7 +1,7 @@
 import { validApplicationOrigin, type ApplicationOrigin } from './application-origin.js'
 import { type FailureEvidence, type FailureReview, validFailureReview, failureStamp, failureEvidence } from './failure.js'
 import { randomBytes } from 'node:crypto'
-import { readFile, rename, rm, writeFile } from 'node:fs/promises'
+import { readFile, rm } from 'node:fs/promises'
 import { join } from 'node:path'
 import { isHostRunId } from './host-executor-protocol.js'
 import { validOrigin, type ExternalOrigin } from './event-sources.js'
@@ -13,6 +13,7 @@ import { isExecutionChoice, isPreset, sameChoice, type AiPreset, type ExecutionC
 import { scheduledSetups, usesAccountPool, type SetupAttempt, type QuotaWait } from './setup-fallback.js'
 import type { ScriptRunRef } from './scripts.js'
 import {authorizeDeliveryContext,currentDeliveryOwner,type DeliveryContext} from './delivery-context.mjs'
+import { writeAtomic } from './atomic-write.mjs'
 
 export type RunStatus = 'queued' | 'running' | 'completed' | 'failed' | 'cancelled'
 
@@ -186,11 +187,10 @@ const handedRun = (value: unknown): value is RunRecord => {
 }
 
 export const saveRunHandoff = async (controlDir: string, records: RunRecord[]): Promise<void> => {
-  const file = handoffFile(controlDir), temporary = `${file}.${process.pid}.tmp`
+  const file = handoffFile(controlDir)
   const ids=new Set(records.map(run=>run.id))
   const receipts=[...outboxFor(controlDir).values()].filter(item=>item.runId&&ids.has(item.runId)&&(item.state==='sent'||item.state==='failed'))
-  await writeFile(temporary, JSON.stringify({ version: 1, writtenAt: new Date().toISOString(), runs: records, receipts }), { mode: 0o600 })
-  await rename(temporary, file)
+  await writeAtomic(file, JSON.stringify({ version: 1, writtenAt: new Date().toISOString(), runs: records, receipts }))
 }
 
 const HANDOFF_MAX_AGE_MS = 24 * 60 * 60 * 1000

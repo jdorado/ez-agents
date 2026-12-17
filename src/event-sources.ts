@@ -1,5 +1,6 @@
-import { mkdir, open, readFile, rename, unlink, lstat } from 'node:fs/promises'
+import { mkdir, open, readFile, unlink, lstat } from 'node:fs/promises'
 import { join, isAbsolute } from 'node:path'
+import { writeAtomic } from './atomic-write.mjs'
 import { randomUUID, createHash } from 'node:crypto'
 import { request } from 'node:http'
 import { sameOwner, validOwner, type Owner } from './control-state.js'
@@ -21,12 +22,7 @@ export const validEvents = (v: unknown): v is SourceEvent[] => Array.isArray(v) 
 async function read<T>(path: string, fallback: T): Promise<T> {
   try { return JSON.parse(await readFile(path, 'utf8')) as T } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return fallback; throw new Error('Unreadable event-source state') }
 }
-async function atomic(path: string, data: unknown) {
-  const tmp = `${path}.${randomUUID()}.tmp`
-  const fd = await open(tmp, 'wx', 0o600)
-  try { await fd.writeFile(JSON.stringify(data)); await fd.sync() } finally { await fd.close() }
-  await rename(tmp, path)
-}
+const atomic = (path: string, data: unknown) => writeAtomic(path, JSON.stringify(data), { sync: true })
 export function sourceCall(socketPath: string, command: string, args = {}, maxResponseBytes = 256000): Promise<any> {
   return new Promise((resolve, reject) => {
     const req = request({ socketPath, path: '/', method: 'POST', timeout: 3000 }, res => {

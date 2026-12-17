@@ -1,8 +1,9 @@
-import { lstat, mkdir, readFile, realpath, rename, rm, writeFile } from 'node:fs/promises'
-import { randomUUID } from 'node:crypto'
+import { lstat, mkdir, readFile, realpath, rm, writeFile } from 'node:fs/promises'
+
 import { spawn } from 'node:child_process'
 import { parseEnv } from 'node:util'
 import path from 'node:path'
+import { writeAtomic } from './atomic-write.mjs'
 
 export type TelegramProvisioningConfig = {
   version: 1
@@ -51,13 +52,7 @@ const absoluteRegularFile = async (file: string, ownerOnly = false): Promise<voi
 
 const privateWrite = async (file: string, content: string) => {
   await mkdir(path.dirname(file), { recursive: true, mode: 0o700 })
-  const temporary = `${file}.${randomUUID()}.tmp`
-  try {
-    await writeFile(temporary, content, { mode: 0o600, flag: 'wx' })
-    await rename(temporary, file)
-  } finally {
-    await rm(temporary, { force: true })
-  }
+  await writeAtomic(file, content)
 }
 
 const previousFile = async (file: string): Promise<string | null> => {
