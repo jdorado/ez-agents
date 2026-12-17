@@ -1,4 +1,4 @@
-# Native CLI engines share the same install protections as project dependencies.
+# Restricted Codex task install (docker/task-codex); image-wide global installs use the Dockerfile pnpm rc.
 minimumReleaseAge: 10080
 trustPolicy: no-downgrade
 blockExoticSubdeps: true

@@ -115,7 +115,7 @@ test('root preparation leaves private plugin updates readable by the installer',
 function runtime(f,{fail,stopped=false,buildArgs={CODEX_CLI_VERSION:'0.156.1'},latest='0.160.0',controlState='OK'}={}) {
  const calls=[],lookups=[];let failed=false,brokerImage='sha256:'+'a'.repeat(64);
  const execute=async(command,args,opts)=>{
-  calls.push([command,...args]);if(args.includes('view')){lookups.push(opts?.cwd);return JSON.stringify(latest);}if(fail&&!failed&&fail(command,args)){failed=true;throw Error('Synthetic failure');}
+  calls.push([command,...args]);if(args.includes('view')){lookups.push(opts?.cwd);return JSON.stringify({[latest]:'2020-01-01T00:00:00Z'});}if(fail&&!failed&&fail(command,args)){failed=true;throw Error('Synthetic failure');}
   if(args.at(-1)==='--version')return '10.30.3';
   if(args.some(arg=>arg.includes('EZ_CONTROL_STATE_OK'))) {
    if(!args.at(-1).includes(JSON.stringify(f.agent.controlDir)))throw Error('Control-state probe targeted the wrong directory');
@@ -448,7 +448,7 @@ test('main activation and rollback never rewrite the agent AGENTS.md: old marked
   assert.equal(after.ino,before.ino);assert.equal(after.mode&0o777,0o660);
  }
 });
-test('latest overrides stale deployment pins and changing latest changes image bindings',async t=>{
+test('newest mature Codex overrides stale deployment pins and changing latest changes image bindings',async t=>{
  const tags=[],hashes=[];
  for(const pin of ['0.153.4','0.156.1']) {
   const f=await fixture(t),job=await queued(f),r=runtime(f,{buildArgs:{CODEX_CLI_VERSION:'0.153.4'},latest:pin});
@@ -655,7 +655,7 @@ test('host-capable updates never inspect, recreate or probe an isolated broker',
 test('plugin update preserves a created but never running service as stopped',async t=>{
  const f=await fixture(t,'plugin'),job=await queued(f),r=runtime(f),execute=r.execute;
  r.execute=async(command,args,options)=>{
-  if(args.includes('ps')) {r.calls.push([command,...args]);if(args.includes('view'))return JSON.stringify(latest);return args.includes('--status')?'':'created-container';}
+  if(args.includes('ps')) {r.calls.push([command,...args]);if(args.includes('view'))return JSON.stringify({[latest]:'2020-01-01T00:00:00Z'});return args.includes('--status')?'':'created-container';}
   return execute(command,args,options);
  };
  assert.equal((await perform(f.home,job,r)).status,'completed');
@@ -750,7 +750,7 @@ for(const provider of ['pnpm','corepack']) test(`supervisor with only ${provider
  // Package archives never contain node_modules; the fake pnpm below provisions the fixture loader.
  await fs.rm(path.join(f.source,'node_modules'),{recursive:true});
  const log=path.join(f.root,'commands.jsonl'),held=path.join(f.agent.controlDir,'host-executor/held.request.json'),retiring=path.join(f.agent.controlDir,'host-executor/retiring.running.json');
- await fs.writeFile(path.join(fake,provider),`#!${process.execPath}\nif(${JSON.stringify(provider)}==='corepack'&&process.argv[2]!=='pnpm@10.30.3')throw Error('Unpinned manager');if(process.argv.includes('view')){console.log(JSON.stringify('0.160.0'));process.exit(0)}if(process.argv.includes('--version')){console.log('10.30.3');process.exit(0)}const fs=require('fs');fs.mkdirSync('node_modules/tsx/dist',{recursive:true});fs.writeFileSync('node_modules/tsx/dist/loader.mjs','');`,{mode:0o755});
+ await fs.writeFile(path.join(fake,provider),`#!${process.execPath}\nif(${JSON.stringify(provider)}==='corepack'&&process.argv[2]!=='pnpm@10.30.3')throw Error('Unpinned manager');if(process.argv.includes('view')){console.log(JSON.stringify({'0.160.0':'2020-01-01T00:00:00Z'}));process.exit(0)}if(process.argv.includes('--version')){console.log('10.30.3');process.exit(0)}const fs=require('fs');fs.mkdirSync('node_modules/tsx/dist',{recursive:true});fs.writeFileSync('node_modules/tsx/dist/loader.mjs','');`,{mode:0o755});
  await fs.writeFile(path.join(fake,'docker'),`#!${process.execPath}\nconst fs=require('fs');const a=process.argv.slice(2);fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+'\\n');if(a.includes('config'))console.log(JSON.stringify({services:{relay:{build:{args:{}}}}}));if(a.includes('ps'))console.log('cid');if(a[0]==='inspect')console.log('sha256:'+'a'.repeat(64));if(a.includes('up')&&!fs.existsSync(${JSON.stringify(held)})){fs.writeFileSync(${JSON.stringify(held)},'queued request');fs.writeFileSync(${JSON.stringify(retiring)},'active retired generation');}`,{mode:0o755});
  const wrapper=path.join(f.root,'supervisor.mjs'),module=new URL('../src/updates/supervisor.mjs',import.meta.url).href;
  await fs.writeFile(wrapper,`import {supervise} from ${JSON.stringify(module)};const a=new AbortController();process.on('SIGTERM',()=>a.abort());await supervise(${JSON.stringify(f.config.deploymentDir)},a.signal,{discover:async()=>{${provider==='pnpm' ? "throw Error('Synthetic discovery failure')" : 'return []'}}});`);
@@ -1010,7 +1010,7 @@ for(const mode of ['exact','wrong-image','unhealthy']) test(`recovery reuses onl
  const f=await fixture(t),job=await queued(f),r=runtime(f);await perform(f.home,job,r);
  const interrupted=await read(path.join(jobPath(f.home,job.id),'job.json'));interrupted.status='applying';
  const calls=[],execute=async(command,args,options)=>{
-  calls.push([command,...args]);if(args.includes('view'))return JSON.stringify(latest);
+  calls.push([command,...args]);if(args.includes('view'))return JSON.stringify({[latest]:'2020-01-01T00:00:00Z'});
   if(args.includes('ps'))return 'b'.repeat(64);
   if(args[0]==='inspect'&&args.includes('{{json .}}'))return JSON.stringify({Image:'sha256:'+(mode==='wrong-image'?'c':'a').repeat(64),State:{Running:true,Health:{Status:mode==='unhealthy'?'unhealthy':'healthy'}}});
   if(mode==='exact'&&args.includes('up'))throw Error('Pinned image index no longer exists');

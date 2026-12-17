@@ -113,12 +113,20 @@ export async function migrateLedger({ deployment } = {}) {
   return { ok: true, deployment: directory, changed: true, port, overlay };
 }
 
-export async function latestCodexVersion(invoke,manager={command:"npm",args:[]}) {
-  const output=await invoke(manager.command,[...manager.args,'view','@openai/codex@latest','version','--json','--registry','https://registry.npmjs.org/'],{stdoutOnly:true});
-  let version;
-  try {version=JSON.parse(output);}catch {throw Error('Codex version discovery returned invalid JSON on stdout');}
-  if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version))throw Error('Invalid latest Codex version');
-  return version;
+// Third-party releases are held this long (pnpm-workspace.yaml, docker/engine-pnpm-workspace.yaml and the
+// Dockerfile global rc carry the same value; test/install-json.test.mjs keeps them equal).
+export const minimumReleaseAgeMinutes=10080;
+// Newest stable Codex published at least the hold ago; dist-tag latest ignores age.
+export async function latestCodexVersion(invoke,manager={command:"npm",args:[]},now=Date.now()) {
+  const output=await invoke(manager.command,[...manager.args,'view','@openai/codex','time','--json','--registry','https://registry.npmjs.org/'],{stdoutOnly:true});
+  let times;
+  try {times=JSON.parse(output);}catch {throw Error('Codex version discovery returned invalid JSON on stdout');}
+  if(!times||typeof times!=='object'||Array.isArray(times))throw Error('Invalid latest Codex version');
+  const cutoff=now-minimumReleaseAgeMinutes*60000;
+  const mature=Object.entries(times).filter(([version,published])=>/^\d+\.\d+\.\d+$/.test(version)&&Date.parse(published)<=cutoff)
+    .sort((x,y)=>Date.parse(x[1])-Date.parse(y[1]));
+  if(!mature.length)throw Error('Invalid latest Codex version');
+  return mature.at(-1)[0];
 }
 async function fingerprintOf(source,invoke) {
   const listing=JSON.parse(await invoke('npm',['pack','--dry-run','--ignore-scripts','--json'],{cwd:source}));
