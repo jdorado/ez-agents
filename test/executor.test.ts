@@ -1,5 +1,6 @@
 import { ownerRun } from './helpers/owner-run.js'
 import { fakeCodex } from './helpers/fake-codex.js'
+import { overlappingRuns } from './helpers/overlapping-runs.js'
 import { RunStore } from '../src/runs.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
@@ -536,4 +537,12 @@ test('Codex chat steers its running turn through the native app-server session',
     assert.equal(await readFile(path.join(root,'steered'),'utf8'),'second')
     assert.equal(await steerJob(job.child,'late'),false)
   } finally { process.env.PATH=prior }
+})
+
+test('overlapping runs each get a private TMPDIR, removed when the run ends', {skip:process.platform==='win32'}, async () => {
+  const views = await overlappingRuns([])
+  assert.equal(views.r_a.read, 'r_a')
+  assert.equal(views.r_b.read, 'r_b')
+  assert.notEqual(views.r_a.tmpdir, views.r_b.tmpdir)
+  assert.ok(views.r_a.tmpdirRemoved && views.r_b.tmpdirRemoved)
 })

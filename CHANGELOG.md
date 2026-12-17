@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.103.0
+
+- Concurrent runs no longer share a temp directory. Each native run and registered script gets a private `TMPDIR`, removed when the run ends, and the isolated executor keeps `/tmp` and `/var/tmp` unwritable for runs, so a fixed path such as `/tmp/r.json` fails instead of crossing runs. All runs in one executor shared its `/tmp`: on the Quarre box (Dec 16–17), overlapping scheduled runs each staged a review in `/tmp/r.json`, and seven leads saved another lead's review. An agent instruction that names a fixed `/tmp` path must stage in `$TMPDIR` instead. The executor container is recreated with the new layout when the update restarts it.
+
 ## 0.102.0
 
 - Core updates work again from 0.101.0. Its updater read npm's full Codex publish-time list (about 400 KB) to pick a mature version, but the updater keeps only the last 16 KB of a command's output, so every later core update failed with "Codex version discovery returned invalid JSON on stdout". The updater again reads only npm's latest Codex version; the image already installs the highest release at least seven days old at or below it. An agent that installed 0.101.0 cannot install this release through its own updater and needs operator recovery.

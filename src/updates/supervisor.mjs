@@ -108,6 +108,13 @@ export function executorBindingArchive(binding,gid) {
   header.write(header.reduce((sum,byte)=>sum+byte,0).toString(8).padStart(6,'0')+'\0 ',148);
   return Buffer.concat([header,data,Buffer.alloc((512-data.length%512)%512+1024)]);
 }
+// Runs in one executor share no writable temp directory. /tmp and /var/tmp
+// stay root-owned, so a fixed path like /tmp/r.json fails instead of crossing
+// runs; the executor's own TMPDIR holds each run's private TMPDIR (executor.ts).
+export const EXECUTOR_TEMP='/run/ez-tmp';
+export function executorTmpfs(uid,gid) {
+  return ['/tmp:mode=0755','/var/tmp:mode=0755',`${EXECUTOR_TEMP}:uid=${uid},gid=${gid},mode=0700`];
+}
 export function executorVolumes(deployment,worker) {
   const names=[...new Set(worker.volumes.filter(m=>m.type==='volume').map(m=>m.source))];
   return Object.fromEntries(names.map(name=>{
@@ -181,8 +188,8 @@ export async function supervise(deployment,signal,{discover=check}={}) {
       const binding={...host,agents:host.agents.map(a=>({...a,binDir:'/app/bin'}))};
       const worker={image:relay.image,init:true,restart:'no',user:`${relay.environment.EZ_RUNTIME_UID||1000}:${relay.environment.EZ_RUNTIME_GID||1000}`,
         cap_drop:['ALL'],security_opt:['no-new-privileges:true'],entrypoint:['node','--import','/app/node_modules/tsx/dist/loader.mjs','/app/src/host-executor.ts','/run/executor.json'],
-        environment:{...relay.environment,EZ_CONTAINER_EXECUTOR:'1',EZ_EXECUTOR_TRANSPORT:'local'},
-        volumes:relay.volumes,tmpfs:['/tmp'],
+        environment:{...relay.environment,EZ_CONTAINER_EXECUTOR:'1',EZ_EXECUTOR_TRANSPORT:'local',TMPDIR:EXECUTOR_TEMP},
+        volumes:relay.volumes,tmpfs:executorTmpfs(relay.environment.EZ_RUNTIME_UID||1000,relay.environment.EZ_RUNTIME_GID||1000),
         ...Object.fromEntries(['networks','network_mode','extra_hosts','dns','dns_search'].filter(key=>relay[key]!==undefined).map(key=>[key,relay[key]]))};
       if(worker.networks&&!Array.isArray(worker.networks))worker.networks=Object.fromEntries(Object.keys(worker.networks).map(name=>[name,{}]));
       const networks=worker.networks?Object.fromEntries(Object.entries(deployment.networks||{}).map(([name,binding])=>[name,{name:binding.name,external:true}])):undefined;

@@ -62,8 +62,8 @@ export async function startTaskExecutor(options: ExecutorOptions) {
   if (version.stdout.trim() !== `codex-cli ${TASK_CODEX_VERSION}`) throw new Error(`Restricted tasks require audited Codex ${TASK_CODEX_VERSION}`)
   const temporary = await mkdtemp(join(tmpdir(), 'ez-task-'))
   try {
-    const directory = join(temporary, 'workspace'), home = join(temporary, 'home')
-    await mkdir(directory, { mode: 0o700 }); await mkdir(home, { mode: 0o700 })
+    const directory = join(temporary, 'workspace'), home = join(temporary, 'home'), temp = join(temporary, 'tmp')
+    await mkdir(directory, { mode: 0o700 }); await mkdir(home, { mode: 0o700 }); await mkdir(temp, { mode: 0o700 })
     const catalogInvocation = executorInvocation(command, ['debug', 'models', '--bundled'])
     const catalog = await promisify(execFile)(catalogInvocation.command, catalogInvocation.args, { env: environment, maxBuffer: 4 * 1024 * 1024 })
     await writeFile(join(temporary, 'models.json'), JSON.stringify(taskModelCatalog(JSON.parse(catalog.stdout))), { mode: 0o600 })
@@ -78,7 +78,7 @@ export async function startTaskExecutor(options: ExecutorOptions) {
       : {event: run.external ? 'correspondence_received' : 'task_activated', taskId: run.taskId})
     const invocation = executorInvocation(command, taskArguments(directory, broker, prompt, toolNames, options, Object.fromEntries(['EZ_PLUGIN_BROKER_SOCKET','EZ_DELIVERY_SOCKET'].flatMap(key=>environment[key] ? [[key,environment[key]]] : []))))
     const child = spawn(invocation.command, invocation.args, {
-      cwd: directory, env: { ...environment, HOME: home, CODEX_HOME: home }, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
+      cwd: directory, env: { ...environment, HOME: home, CODEX_HOME: home, TMPDIR: temp }, stdio: ['pipe', 'pipe', 'pipe'], detached: process.platform !== 'win32',
     })
     await new Promise<void>((resolve, reject) => { child.once('spawn', resolve); child.once('error', reject) })
     child.stdin.end(prompt); child.stdout.resume()
