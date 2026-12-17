@@ -1,5 +1,6 @@
 *
 !package.json
+!Dockerfile
 !pnpm-lock.yaml
 !src/**
 !bin/**
