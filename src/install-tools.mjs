@@ -113,20 +113,15 @@ export async function migrateLedger({ deployment } = {}) {
   return { ok: true, deployment: directory, changed: true, port, overlay };
 }
 
-// Third-party releases are held this long (pnpm-workspace.yaml, docker/engine-pnpm-workspace.yaml and the
-// Dockerfile global rc carry the same value; test/install-json.test.mjs keeps them equal).
-export const minimumReleaseAgeMinutes=10080;
-// Highest stable Codex published at least the hold ago (a later backport patch never wins); dist-tag latest ignores age.
-export async function latestCodexVersion(invoke,manager={command:"npm",args:[]},now=Date.now()) {
-  const output=await invoke(manager.command,[...manager.args,'view','@openai/codex','time','--json','--registry','https://registry.npmjs.org/'],{stdoutOnly:true});
-  let times;
-  try {times=JSON.parse(output);}catch {throw Error('Codex version discovery returned invalid JSON on stdout');}
-  if(!times||typeof times!=='object'||Array.isArray(times))throw Error('Invalid latest Codex version');
-  const cutoff=now-minimumReleaseAgeMinutes*60000;
-  const mature=Object.entries(times).filter(([version,published])=>/^\d+\.\d+\.\d+$/.test(version)&&Date.parse(published)<=cutoff)
-    .map(([version])=>version.split('.').map(Number)).sort((x,y)=>x[0]-y[0]||x[1]-y[1]||x[2]-y[2]);
-  if(!mature.length)throw Error('Invalid latest Codex version');
-  return mature.at(-1).join('.');
+// npm's latest Codex. The image installs the highest release at least seven days old at or below it
+// (Dockerfile: version ceiling under the global pnpm minimum-release-age), so this stays one small read:
+// the full publish-time map is ~400 KB, beyond what the updater keeps of a command's output.
+export async function latestCodexVersion(invoke,manager={command:"npm",args:[]}) {
+  const output=await invoke(manager.command,[...manager.args,'view','@openai/codex@latest','version','--json','--registry','https://registry.npmjs.org/'],{stdoutOnly:true});
+  let version;
+  try {version=JSON.parse(output);}catch {throw Error('Codex version discovery returned invalid JSON on stdout');}
+  if(typeof version!=='string'||!/^\d+\.\d+\.\d+$/.test(version))throw Error('Invalid latest Codex version');
+  return version;
 }
 async function fingerprintOf(source,invoke) {
   const listing=JSON.parse(await invoke('npm',['pack','--dry-run','--ignore-scripts','--json'],{cwd:source}));
