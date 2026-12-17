@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.101.0
+
+- The seven-day hold on third-party releases now applies to the CLIs in the relay image. `pnpm add --global` never read the copied workspace file, so 0.100.0 shipped Claude Code 2.1.351 the day after its release. The hold now sits in the image's global pnpm settings and an immature pin fails the build; managed installs pick the highest Codex release at least seven days old instead of npm's latest tag. The image moves to Claude Code 2.1.341 and Pi 1.9.0 (OpenCode 1.19.6 unchanged), and restricted contact tasks move from audited Codex 0.164.0 to 0.175.0 after the native audit passed.
+- Finished runs' per-run Codex homes (`control/cli/**/codex/tasks/<run>`) and plugin receipts (`control/plugin-receipts/<run>`) are removed 14 days after their last change, at relay start and after runs end (at most hourly), never for a queued or running run. They were never removed: Stocks held 35 GB of Codex homes and Quarre 44 GB plus 11 GB of receipts.
+- Every state file is written through one atomic writer that removes its temporary file when the write fails. Writers that leaked one per failure left 5,800 empty `.tmp` files in a control folder the day its disk filled.
+- Plugin status counts only a plugin's service containers. A one-off call container that never started (its broker stopped between create and start) showed the plugin as `partial`; the broker now removes such containers when it starts.
+- A scheduled setup whose model, effort or login the host catalog does not offer is a pre-run rejection, so the occurrence continues to its fallback instead of stopping as uncertain.
+
 ## 0.100.0
 
 - The relay image moves to Claude Code 2.1.351 and Pi 1.10.0, the newest releases.
