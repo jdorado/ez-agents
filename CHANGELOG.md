@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.100.0
+
+- The relay image moves to Claude Code 2.1.351 and Pi 1.10.0, the newest releases.
+
 ## 0.99.0
 
 - Claude's model list and usage limits come from its own control protocol instead of scraped `--help` and `/usage` text. `haiku` and the full model names are selectable, each with its own effort levels, and `/usage` shows the 5h and weekly limits again on current Claude versions, with the time left to each reset. A read catalog is reused for ten minutes.

@@ -41,11 +41,11 @@ RUN pnpm add --global --allow-build=opencode-ai@${OPENCODE_CLI_VERSION} opencode
 # Isolated agents select pi from the relay menu; the binary must resolve on
 # the relay PATH just like codex/opencode above.
 # Pin the reviewed CLI for repeatable release images.
-ARG PI_CLI_VERSION=1.9.0
+ARG PI_CLI_VERSION=1.10.0
 RUN pnpm add --global --ignore-scripts @earendil-works/pi-coding-agent@${PI_CLI_VERSION} && command -v pi
 # Isolated agents select Claude Code from the relay menu with an agent-bound
 # CLAUDE_CONFIG_DIR login (control/cli/claude). Pin the reviewed CLI.
-ARG CLAUDE_CLI_VERSION=2.1.341
+ARG CLAUDE_CLI_VERSION=2.1.351
 RUN pnpm add --global --allow-build=@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} && command -v claude && claude --version
 # Isolated agents select Antigravity from the relay menu with an agent-bound
 # HOME login (control/cli/agy). Pin the reviewed release; runs never self-update.
