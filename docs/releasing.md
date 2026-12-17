@@ -21,8 +21,8 @@ separate release bot is not required.
    Docker CI uses a fixed interactive Codex version and exercises the restricted
    runner with the separate `TASK_CODEX_VERSION` pin. Managed installs and
    upgrades resolve the interactive Codex version through the normal installer:
-   the highest stable release at least seven days old, and the image treats the
-   requested version as a ceiling under the same hold. The image's pinned native CLIs
+   npm's latest Codex, which the image treats as a ceiling: the seven-day hold
+   installs the highest release at least seven days old at or below it. The image's pinned native CLIs
    (Claude, OpenCode, pi) must also be at least seven days old; the Dockerfile's global
    pnpm rc (`minimum-release-age`) fails the build on an immature pin, so re-pin to the
    newest version older than seven days (`npm view <pkg> time`).

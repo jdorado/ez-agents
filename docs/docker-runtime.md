@@ -188,8 +188,8 @@ Codex discovery invokes `codex debug models` in the agent's bound `CODEX_HOME`
 and projects only visible model names and supported reasoning efforts. Older
 clients without that command or unavailable discovery retain the native cache.
 The native CLI owns availability: a new model may require a CLI upgrade as well
-as a catalog refresh. Managed builds and upgrades resolve the newest stable npm Codex published at least seven days ago (the third-party hold) before cache lookup and
-record the concrete version in the build/update receipt and image identity. Old
+as a catalog refresh. Managed builds and upgrades resolve npm's latest Codex before cache lookup and
+record it in the build/update receipt and image identity; the image installs the highest release at least seven days old (the third-party hold) at or below it, which `build.json` records. Old
 deployment Codex pins are superseded. Host installations remain operator-owned.
 Restricted correspondence retains its audited native version gate and fails closed
 when the normal CLI is newer than the audited version. Direct Docker builds use

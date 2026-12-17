@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.102.0
+
+- Core updates work again from 0.101.0. Its updater read npm's full Codex publish-time list (about 400 KB) to pick a mature version, but the updater keeps only the last 16 KB of a command's output, so every later core update failed with "Codex version discovery returned invalid JSON on stdout". The updater again reads only npm's latest Codex version; the image already installs the highest release at least seven days old at or below it. An agent that installed 0.101.0 cannot install this release through its own updater and needs operator recovery.
+
 ## 0.101.0
 
 - The seven-day hold on third-party releases now applies to the CLIs in the relay image. `pnpm add --global` never read the copied workspace file, so 0.100.0 shipped Claude Code 2.1.351 the day after its release. The hold now sits in the image's global pnpm settings and an immature pin fails the build; managed installs pick the highest Codex release at least seven days old instead of npm's latest tag, and the image installs the highest mature Codex at or below the requested version, so an update started by an older updater (which requests npm's latest) still builds. The image moves to Claude Code 2.1.341 and Pi 1.9.0 (OpenCode 1.19.6 unchanged), and restricted contact tasks move from audited Codex 0.164.0 to 0.175.0 after the native audit passed.
