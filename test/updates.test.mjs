@@ -820,7 +820,7 @@ test('isolated supervisor reload hands live executors to its successor without h
 const fs=require('fs'),a=process.argv.slice(2),file=${JSON.stringify(store)},s=JSON.parse(fs.readFileSync(file)),host=${JSON.stringify(host)};
 fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+'\\n');
 if(a[0]==='inspect'&&fs.existsSync(${JSON.stringify(blip)})){fs.rmSync(${JSON.stringify(blip)});console.error('Cannot connect to the Docker daemon');process.exit(1);}
-const save=()=>fs.writeFileSync(file,JSON.stringify(s)),find=x=>Object.keys(s).find(id=>id.startsWith(x)),p=a[a.indexOf('--project-name')+1];
+const save=()=>{fs.writeFileSync(file+'.tmp',JSON.stringify(s));fs.renameSync(file+'.tmp',file);},find=x=>Object.keys(s).find(id=>id.startsWith(x)),p=a[a.indexOf('--project-name')+1];
 if(a.includes('config'))console.log(JSON.stringify({services:{relay:{image:'relay',volumes:[],environment:{}}}}));
 else if(a.includes('create')){s[require('crypto').randomBytes(32).toString('hex')]={project:p,running:false};save();}
 else if(a.includes('ps')&&a.includes('executor'))console.log(Object.keys(s).find(id=>s[id].project===p)||'');
@@ -889,7 +889,7 @@ test('a supervisor replaces an adopted executor built from another spec without 
  await fs.writeFile(path.join(fake,'docker'),`#!${process.execPath}
 const fs=require('fs'),a=process.argv.slice(2),file=${JSON.stringify(store)},s=JSON.parse(fs.readFileSync(file)),host=${JSON.stringify(host)};
 fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+'\\n');
-const save=()=>fs.writeFileSync(file,JSON.stringify(s)),find=x=>Object.keys(s).find(id=>id.startsWith(x)),p=a[a.indexOf('--project-name')+1];
+const save=()=>{fs.writeFileSync(file+'.tmp',JSON.stringify(s));fs.renameSync(file+'.tmp',file);},find=x=>Object.keys(s).find(id=>id.startsWith(x)),p=a[a.indexOf('--project-name')+1];
 if(a.includes('config'))console.log(JSON.stringify({services:{relay:{image:'relay',volumes:[],environment:{}}}}));
 else if(a.includes('create')){if(fs.existsSync(${JSON.stringify(broken)})){fs.rmSync(${JSON.stringify(broken)});console.error('Synthetic create failure');process.exit(1);}s[require('crypto').randomBytes(32).toString('hex')]={project:p,running:false};save();}
 else if(a.includes('ps')&&a.includes('executor'))console.log(Object.keys(s).find(id=>s[id].project===p)||'');
