@@ -13,7 +13,7 @@ import { perform, environment, packageManager, execute, brokerNeedsRefresh } fro
 import { atomic, snapshot, compose, prepareCommand } from '../src/plugins/manager.mjs';
 import { bindUpdates } from '../src/updates/binding.mjs';
 import { status as runtimeStatus } from '../src/updates/status.mjs';
-import { idle, executorBindingArchive, executorVolumes, lockOwnerAlive, providerEnvironment, queueAutomatic, waitForHostHeartbeat, withIdleUpgrade, withUpgrade } from '../src/updates/supervisor.mjs';
+import { EXECUTOR_TEMP, idle, executorBindingArchive, executorTmpfs, executorVolumes, lockOwnerAlive, providerEnvironment, queueAutomatic, waitForHostHeartbeat, withIdleUpgrade, withUpgrade } from '../src/updates/supervisor.mjs';
 const exec=promisify(execFile);
 
 test('structured runtime output excludes warnings but failures retain diagnostics',async()=>{
@@ -871,6 +871,63 @@ else if(a[0]==='cp')fs.readFileSync(0);
  const shutdown=(await calls()).length;third.p.kill('SIGTERM');assert.equal(await third.closed,0,third.output());
  const final=(await calls()).slice(shutdown);
  assert.deepEqual(stops(final).filter(a=>a[0]!=='stop').map(a=>a[0]==='rm'?'rm':a[a.indexOf('--project-name')+1]),[containers[replacement].project]);
+});
+
+// 0.103.0 installed over 0.102.0: the outgoing supervisor built the next
+// generation from its own spec (shared /tmp, no TMPDIR) and the new one adopted it.
+test('a supervisor replaces an adopted executor built from another spec without stopping its runs',{timeout:60000},async t=>{
+ const f=await fixture(t),fake=path.join(f.root,'fake'),host=path.join(f.agent.controlDir,'host-executor');
+ await fs.mkdir(fake);await fs.mkdir(host,{recursive:true});
+ await atomic(path.join(f.config.deploymentDir,'host-executor.json'),{cli:'grok',isolation:'isolated',agents:[f.agent]});
+ const pkg=await read(path.join(f.old,'package.json'));pkg.ezRelease={...pkg.ezRelease,runHandoff:1,containerExecutor:1};await atomic(path.join(f.old,'package.json'),pkg);
+ const store=path.join(f.root,'docker.json'),log=path.join(f.root,'docker.jsonl'),stale='b'.repeat(64),staleFile=path.join(f.home,'updates','ez-executor-runtime-1.json');
+ await atomic(store,{[stale]:{project:'ez-executor-runtime-1',running:true}});
+ await atomic(staleFile,{services:{executor:{image:'relay',init:true,restart:'no',user:'1000:1000',cap_drop:['ALL'],security_opt:['no-new-privileges:true'],
+  environment:{EZ_CONTAINER_EXECUTOR:'1',EZ_EXECUTOR_TRANSPORT:'local'},volumes:[],tmpfs:['/tmp']}}});
+ await atomic(path.join(host,'worker.lock'),{containerId:stale.slice(0,12)});
+ const active=path.join(host,'r_long.running.json');await fs.writeFile(active,'{}');
+ await fs.writeFile(path.join(fake,'docker'),`#!${process.execPath}
+const fs=require('fs'),a=process.argv.slice(2),file=${JSON.stringify(store)},s=JSON.parse(fs.readFileSync(file)),host=${JSON.stringify(host)};
+fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+'\\n');
+const save=()=>fs.writeFileSync(file,JSON.stringify(s)),find=x=>Object.keys(s).find(id=>id.startsWith(x)),p=a[a.indexOf('--project-name')+1];
+if(a.includes('config'))console.log(JSON.stringify({services:{relay:{image:'relay',volumes:[],environment:{}}}}));
+else if(a.includes('create')){s[require('crypto').randomBytes(32).toString('hex')]={project:p,running:false};save();}
+else if(a.includes('ps')&&a.includes('executor'))console.log(Object.keys(s).find(id=>s[id].project===p)||'');
+else if(a.includes('down')){for(const id of Object.keys(s))if(s[id].project===p)delete s[id];save();}
+else if(a[0]==='start'){const id=find(a[1]);s[id].running=true;save();const c=id.slice(0,12);fs.writeFileSync(host+'/worker.lock',JSON.stringify({containerId:c}));fs.writeFileSync(host+'/heartbeat.json',JSON.stringify({containerExecutor:true,containerId:c,at:Date.now()}));}
+else if(a[0]==='inspect')console.log(String(!!s[find(a[a.length-1])]?.running));
+else if(a[0]==='kill')fs.rmSync(host+'/worker.lock',{force:true});
+else if(a[0]==='cp')fs.readFileSync(0);
+`,{mode:0o755});
+ const wrapper=path.join(f.root,'supervisor.mjs'),module=new URL('../src/updates/supervisor.mjs',import.meta.url).href;
+ await fs.writeFile(wrapper,`import {supervise} from ${JSON.stringify(module)};const a=new AbortController();process.on('SIGTERM',()=>a.abort());await supervise(${JSON.stringify(f.config.deploymentDir)},a.signal,{discover:async()=>[]});`);
+ const start=()=>{const p=spawn(process.execPath,[wrapper],{env:{...process.env,PATH:fake},stdio:['ignore','pipe','pipe']});let output='';p.stdout.on('data',b=>output+=b);p.stderr.on('data',b=>output+=b);return {p,output:()=>output,closed:new Promise(resolve=>p.once('close',resolve))};};
+ const wait=async fn=>{for(let i=0;i<150;i++){const result=await fn();if(result)return result;await new Promise(r=>setTimeout(r,100));}throw Error('Timed out');};
+ const calls=async()=>(await fs.readFile(log,'utf8')).trim().split('\n').map(line=>JSON.parse(line));
+ const stops=list=>list.filter(a=>a[0]==='stop'||a[0]==='rm'||a.includes('down'));
+ const first=start();t.after(()=>first.p.kill('SIGTERM'));
+ // The stale worker is asked to drain and a generation from this spec takes the claim.
+ const replacement=await wait(async()=>Object.keys(await read(store)).find(id=>id!==stale));
+ await wait(async()=>(await read(store))[replacement]?.running);
+ const own=(await fs.readdir(path.join(f.home,'updates'))).filter(n=>/^ez-executor-.+\.json$/.test(n)&&n!=='ez-executor-runtime-1.json');
+ assert.equal(own.length,1);
+ const spec=await read(path.join(f.home,'updates',own[0]));
+ assert.equal(spec.services.executor.environment.TMPDIR,EXECUTOR_TEMP);
+ assert.deepEqual(spec.services.executor.tmpfs,executorTmpfs(1000,1000));
+ assert.match(spec['x-ez-binding'],/^[a-f0-9]{64}$/);
+ assert.deepEqual((await calls()).filter(a=>a[0]==='kill').map(a=>[a[2],a[3]]),[['SIGUSR2',stale]]);
+ // Its native run keeps going; the stale generation is reaped only after it exits.
+ assert.equal((await read(store))[stale].running,true);
+ assert.deepEqual(stops(await calls()),[],'the stale worker is not stopped while it runs');
+ const state=await read(store);state[stale].running=false;await atomic(store,state);await fs.rm(active);
+ await wait(async()=>!(await fs.access(staleFile).then(()=>true,()=>false)));
+ assert.deepEqual(Object.keys(await read(store)),[replacement]);
+ // A restarted supervisor adopts its own generation as is.
+ first.p.kill('SIGKILL');await first.closed;
+ const restarted=(await calls()).length,second=start();t.after(()=>second.p.kill('SIGTERM'));
+ await wait(async()=>(await calls()).slice(restarted).some(a=>a[0]==='inspect'&&a.at(-1)===replacement));
+ await new Promise(r=>setTimeout(r,1500));
+ assert.deepEqual((await calls()).slice(restarted).filter(a=>a.includes('create')||a[0]==='start'||a[0]==='kill'),[],second.output());
 });
 
 test('queued upgrades keep admission open while busy and release a raced or aborted pause',async t=>{

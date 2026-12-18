@@ -2,6 +2,7 @@ import * as fs from 'node:fs/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawn } from 'node:child_process';
+import { createHash } from 'node:crypto';
 import { atomic, locked } from '../plugins/manager.mjs';
 import { writeAtomic } from '../atomic-write.mjs';
 import { callDeliverySocket } from '../delivery-socket-client.mjs';
@@ -115,6 +116,8 @@ export const EXECUTOR_TEMP='/run/ez-tmp';
 export function executorTmpfs(uid,gid) {
   return ['/tmp:mode=0755','/var/tmp:mode=0755',`${EXECUTOR_TEMP}:uid=${uid},gid=${gid},mode=0700`];
 }
+// Key-order independent JSON, so a generation file compares by content.
+export const canonical=value=>JSON.stringify(value,(key,item)=>item&&typeof item==='object'&&!Array.isArray(item)?Object.fromEntries(Object.entries(item).sort(([a],[b])=>a<b?-1:a>b?1:0)):item);
 export function executorVolumes(deployment,worker) {
   const names=[...new Set(worker.volumes.filter(m=>m.type==='volume').map(m=>m.source))];
   return Object.fromEntries(names.map(name=>{
@@ -164,6 +167,28 @@ export async function supervise(deployment,signal,{discover=check}={}) {
     const closed=new Promise(resolve=>running.once('close',resolve));running.kill('SIGTERM');
     const timer=setTimeout(()=>running.kill('SIGKILL'),10000);await closed;clearTimeout(timer);
   };
+  // What this supervisor runs as its executor: the Compose file of a generation
+  // and the private binding copied into it. Built from the current relay
+  // deployment and host-executor.json on every call, never from a cached copy.
+  const executorSpec=async()=>{
+    const config=(await state(home)).config;
+    const compose=JSON.parse(await execute('docker',[...relayArgs(config),'config','--format','json'],{stdoutOnly:true}));
+    const relay=compose.services.relay;
+    if(!relay?.image||!Array.isArray(relay.volumes))throw Error('Invalid isolated relay binding');
+    const current=await read(path.join(deployment,'host-executor.json'));
+    const binding={...current,agents:current.agents.map(a=>({...a,binDir:'/app/bin'}))};
+    const worker={image:relay.image,init:true,restart:'no',user:`${relay.environment.EZ_RUNTIME_UID||1000}:${relay.environment.EZ_RUNTIME_GID||1000}`,
+      cap_drop:['ALL'],security_opt:['no-new-privileges:true'],entrypoint:['node','--import','/app/node_modules/tsx/dist/loader.mjs','/app/src/host-executor.ts','/run/executor.json'],
+      environment:{...relay.environment,EZ_CONTAINER_EXECUTOR:'1',EZ_EXECUTOR_TRANSPORT:'local',TMPDIR:EXECUTOR_TEMP},
+      volumes:relay.volumes,tmpfs:executorTmpfs(relay.environment.EZ_RUNTIME_UID||1000,relay.environment.EZ_RUNTIME_GID||1000),
+      ...Object.fromEntries(['networks','network_mode','extra_hosts','dns','dns_search'].filter(key=>relay[key]!==undefined).map(key=>[key,relay[key]]))};
+    if(worker.networks&&!Array.isArray(worker.networks))worker.networks=Object.fromEntries(Object.keys(worker.networks).map(name=>[name,{}]));
+    const networks=worker.networks?Object.fromEntries(Object.entries(compose.networks||{}).map(([name,binding])=>[name,{name:binding.name,external:true}])):undefined;
+    const volumes=executorVolumes(compose,worker);
+    const archive=executorBindingArchive(binding,Number(worker.user.split(':')[1]));
+    return {archive,spec:{'x-ez-binding':createHash('sha256').update(canonical(binding)).digest('hex'),services:{executor:worker},
+      ...(networks?{networks}:{}),...(Object.keys(volumes).length?{volumes}:{})}};
+  };
   const startHost=async root=>{
     if(host.isolation==='isolated') {
       proven=false;
@@ -178,24 +203,11 @@ export async function supervise(deployment,signal,{discover=check}={}) {
         if(JSON.stringify(await read(lock))!==JSON.stringify(prior))throw Error('Worker lock changed during recovery');
         await fs.rm(lock);
       }
-      const config=(await state(home)).config;
-      const deployment=JSON.parse(await execute('docker',[...relayArgs(config),'config','--format','json'],{stdoutOnly:true}));
-      const relay=deployment.services.relay;
-      if(!relay?.image||!Array.isArray(relay.volumes))throw Error('Invalid isolated relay binding');
       const generation=path.basename(root).replace(/[^a-zA-Z0-9_.-]/g,'-')+'-'+Date.now();
       const project='ez-executor-'+generation.toLowerCase();
       const file=path.join(directory,project+'.json');
-      const binding={...host,agents:host.agents.map(a=>({...a,binDir:'/app/bin'}))};
-      const worker={image:relay.image,init:true,restart:'no',user:`${relay.environment.EZ_RUNTIME_UID||1000}:${relay.environment.EZ_RUNTIME_GID||1000}`,
-        cap_drop:['ALL'],security_opt:['no-new-privileges:true'],entrypoint:['node','--import','/app/node_modules/tsx/dist/loader.mjs','/app/src/host-executor.ts','/run/executor.json'],
-        environment:{...relay.environment,EZ_CONTAINER_EXECUTOR:'1',EZ_EXECUTOR_TRANSPORT:'local',TMPDIR:EXECUTOR_TEMP},
-        volumes:relay.volumes,tmpfs:executorTmpfs(relay.environment.EZ_RUNTIME_UID||1000,relay.environment.EZ_RUNTIME_GID||1000),
-        ...Object.fromEntries(['networks','network_mode','extra_hosts','dns','dns_search'].filter(key=>relay[key]!==undefined).map(key=>[key,relay[key]]))};
-      if(worker.networks&&!Array.isArray(worker.networks))worker.networks=Object.fromEntries(Object.keys(worker.networks).map(name=>[name,{}]));
-      const networks=worker.networks?Object.fromEntries(Object.entries(deployment.networks||{}).map(([name,binding])=>[name,{name:binding.name,external:true}])):undefined;
-      const volumes=executorVolumes(deployment,worker);
-      const archive=executorBindingArchive(binding,Number(worker.user.split(':')[1]));
-      await atomic(file,{services:{executor:worker},...(networks?{networks}:{}),...(Object.keys(volumes).length?{volumes}:{})});
+      const {spec,archive}=await executorSpec();
+      await atomic(file,spec);
       try {
         await execute('docker',['compose','--project-name',project,'--file',file,'create','--no-build','executor']);
         container=(await execute('docker',['compose','--project-name',project,'--file',file,'ps','-aq','executor'],{stdoutOnly:true})).trim();
@@ -286,6 +298,15 @@ export async function supervise(deployment,signal,{discover=check}={}) {
       if(['completed','rolled-back'].includes(result?.status)&&interrupted.target==='main')reloadPending=interrupted;
     }
     const isolated=host.isolation==='isolated'
+    // An update builds its next generation with the outgoing supervisor's code
+    // and binding. Run this supervisor's own: retire an adopted worker built
+    // from anything else (it finishes its runs) and start one from this spec.
+    if(isolated&&container&&!reloadPending){
+      const root=(await state(home)).config.packageRoot,adopted=generations.get(container);
+      const built=adopted&&await read(adopted.file).catch(missing);
+      if((await read(path.join(root,'package.json'))).ezRelease?.containerExecutor===1&&
+        (!built||canonical(built)!==canonical((await executorSpec()).spec))){await retireHost();await startHost(root);}
+    }
     if(!isolated&&!child)await startHost((await state(home)).config.packageRoot);
     const initializeIsolated=async()=>{
       if(!isolated||container)return;
