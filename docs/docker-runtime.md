@@ -516,6 +516,10 @@ the worker no relay secrets, provider secret environment or Docker socket. Nativ
 credential homes stay in the existing control volume. Only the active generation
 claims work; retired generations keep cancellation and per-run liveness until
 their last process exits. The supervisor removes their temporary Compose resources.
+An update builds its next generation with the outgoing supervisor's code, so on
+start a supervisor compares the adopted generation's Compose file and binding
+with the ones it would build, and replaces a generation that differs: the old one
+finishes its runs while the new one claims new work.
 The first upgrade from an embedded isolated executor drains before this migration.
 
 Concurrent runs share the agent workspace, never a temp path. Each native run

@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.104.0
+
+- After a core update, the isolated executor runs the installed release's spec. The update builds the next executor generation with the outgoing supervisor's code and binding, and the new supervisor adopted it as is, so 0.103.0 installed over 0.102.0 kept the shared `/tmp` and no private `TMPDIR` (the Quarre box, Dec 18). On start, a supervisor now compares the adopted generation's Compose file and binding with the ones it would build and replaces one that differs; the old generation finishes its running work first. An agent already on 0.103.0 gets the new executor layout when it installs this release.
+
 ## 0.103.0
 
 - Concurrent runs no longer share a temp directory. Each native run and registered script gets a private `TMPDIR`, removed when the run ends, and the isolated executor keeps `/tmp` and `/var/tmp` unwritable for runs, so a fixed path such as `/tmp/r.json` fails instead of crossing runs. All runs in one executor shared its `/tmp`: on the Quarre box (Dec 16–17), overlapping scheduled runs each staged a review in `/tmp/r.json`, and seven leads saved another lead's review. An agent instruction that names a fixed `/tmp` path must stage in `$TMPDIR` instead. The executor container is recreated with the new layout when the update restarts it.
