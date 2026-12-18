@@ -395,7 +395,9 @@ export async function supervise(deployment,signal,{discover=check}={}) {
       const adoptable=proven&&container&&!signal.aborted;
       if(adoptable){console.error('Supervisor failed; leaving the running executor for the successor to adopt');container=undefined;}
       await stopHost();
-      for(const item of retirements){if(item.container){if(adoptable)continue;await execute('docker',['stop','--time','10',item.container]);await removeContainer(item.container);}else if(item.child.exitCode===null)item.child.kill('SIGTERM');}
+      // Retiring generations are draining native runs: only a requested stop
+      // stops them. After a failure the successor reaps each once it exits.
+      for(const item of retirements){if(item.container){if(!signal.aborted)continue;await execute('docker',['stop','--time','10',item.container]);await removeContainer(item.container);}else if(item.child.exitCode===null)item.child.kill('SIGTERM');}
     }
     await fs.rm(lock,{force:true});
     if(!reloadReady) {

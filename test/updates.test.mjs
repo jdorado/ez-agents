@@ -880,7 +880,7 @@ test('a supervisor replaces an adopted executor built from another spec without 
  await fs.mkdir(fake);await fs.mkdir(host,{recursive:true});
  await atomic(path.join(f.config.deploymentDir,'host-executor.json'),{cli:'grok',isolation:'isolated',agents:[f.agent]});
  const pkg=await read(path.join(f.old,'package.json'));pkg.ezRelease={...pkg.ezRelease,runHandoff:1,containerExecutor:1};await atomic(path.join(f.old,'package.json'),pkg);
- const store=path.join(f.root,'docker.json'),log=path.join(f.root,'docker.jsonl'),stale='b'.repeat(64),staleFile=path.join(f.home,'updates','ez-executor-runtime-1.json');
+ const store=path.join(f.root,'docker.json'),log=path.join(f.root,'docker.jsonl'),broken=path.join(f.root,'docker-create-fails'),stale='b'.repeat(64),staleFile=path.join(f.home,'updates','ez-executor-runtime-1.json');
  await atomic(store,{[stale]:{project:'ez-executor-runtime-1',running:true}});
  await atomic(staleFile,{services:{executor:{image:'relay',init:true,restart:'no',user:'1000:1000',cap_drop:['ALL'],security_opt:['no-new-privileges:true'],
   environment:{EZ_CONTAINER_EXECUTOR:'1',EZ_EXECUTOR_TRANSPORT:'local'},volumes:[],tmpfs:['/tmp']}}});
@@ -891,7 +891,7 @@ const fs=require('fs'),a=process.argv.slice(2),file=${JSON.stringify(store)},s=J
 fs.appendFileSync(${JSON.stringify(log)},JSON.stringify(a)+'\\n');
 const save=()=>fs.writeFileSync(file,JSON.stringify(s)),find=x=>Object.keys(s).find(id=>id.startsWith(x)),p=a[a.indexOf('--project-name')+1];
 if(a.includes('config'))console.log(JSON.stringify({services:{relay:{image:'relay',volumes:[],environment:{}}}}));
-else if(a.includes('create')){s[require('crypto').randomBytes(32).toString('hex')]={project:p,running:false};save();}
+else if(a.includes('create')){if(fs.existsSync(${JSON.stringify(broken)})){fs.rmSync(${JSON.stringify(broken)});console.error('Synthetic create failure');process.exit(1);}s[require('crypto').randomBytes(32).toString('hex')]={project:p,running:false};save();}
 else if(a.includes('ps')&&a.includes('executor'))console.log(Object.keys(s).find(id=>s[id].project===p)||'');
 else if(a.includes('down')){for(const id of Object.keys(s))if(s[id].project===p)delete s[id];save();}
 else if(a[0]==='start'){const id=find(a[1]);s[id].running=true;save();const c=id.slice(0,12);fs.writeFileSync(host+'/worker.lock',JSON.stringify({containerId:c}));fs.writeFileSync(host+'/heartbeat.json',JSON.stringify({containerExecutor:true,containerId:c,at:Date.now()}));}
@@ -928,6 +928,16 @@ else if(a[0]==='cp')fs.readFileSync(0);
  await wait(async()=>(await calls()).slice(restarted).some(a=>a[0]==='inspect'&&a.at(-1)===replacement));
  await new Promise(r=>setTimeout(r,1500));
  assert.deepEqual((await calls()).slice(restarted).filter(a=>a.includes('create')||a[0]==='start'||a[0]==='kill'),[],second.output());
+ // A replacement that fails (here its create) leaves the draining worker and its run alone.
+ second.p.kill('SIGKILL');await second.closed;
+ const ownFile=path.join(f.home,'updates',own[0]);await atomic(ownFile,{...(await read(ownFile)),'x-ez-binding':'0'.repeat(64)});
+ await fs.writeFile(active,'{}');await fs.writeFile(broken,'');
+ const failedAt=(await calls()).length,failed=start();t.after(()=>failed.p.kill('SIGTERM'));
+ assert.notEqual(await failed.closed,0,failed.output());
+ assert.deepEqual((await calls()).slice(failedAt).filter(a=>a[0]==='kill').map(a=>a[3]),[replacement],failed.output());
+ assert.equal((await read(store))[replacement].running,true);
+ const draining=(await read(store))[replacement].project;
+ assert.deepEqual(stops((await calls()).slice(failedAt)).filter(a=>a.includes(draining)||a.includes(replacement)),[],'a failed replacement stops no draining worker');
 });
 
 test('queued upgrades keep admission open while busy and release a raced or aborted pause',async t=>{
