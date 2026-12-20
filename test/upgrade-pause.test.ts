@@ -27,7 +27,7 @@ test('reload idle status waits for an admission already past the pause check', {
   const relay = createRelay({ controlDir: dir, workspace: dir, pairingTtlMs: 1000,
     executorTimeoutMs: 0, executorCli: 'grok', telegramBotToken: 'fixture' }, async () => {
     launched++
-    return { child: spawn(process.execPath, ['-e', 'setTimeout(()=>{},10000)'], { stdio: 'ignore' }), cleanup: async () => {}, stdout: '' }
+    return { child: spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { stdio: 'ignore' }) /* runs until relay.stop() */, cleanup: async () => {}, stdout: '' }
   })
   relay.bot.botInfo = { id: 999, is_bot: true, first_name: 'Fixture', username: 'fixture_bot' } as typeof relay.bot.botInfo
   let polling!: () => void
