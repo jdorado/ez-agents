@@ -97,6 +97,8 @@ async function request(socketPath, payload) {
     const socket = createConnection(socketPath);
     let buffer = '';
     socket.once('error', reject);
+    // A broker that drops the connection without a reply fails the test instead of hanging it.
+    socket.once('close', () => reject(new Error('Broker closed the connection without a reply')));
     socket.on('data', chunk => {
       buffer += chunk.toString();
       const end = buffer.indexOf('\n');
@@ -108,10 +110,12 @@ async function request(socketPath, payload) {
   });
 }
 
+// Startup runs the fake docker once per plugin, a Node process that can take
+// seconds on a loaded runner; the deadline only bounds a broker that never listens.
 async function waitForSocket(socketPath) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
     try { if ((await fs.stat(socketPath)).isSocket()) return; } catch {}
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await new Promise(resolve => setTimeout(resolve, 10));
   }
   throw new Error('Broker socket did not start');
 }
@@ -379,6 +383,8 @@ test('isolated client decodes a broker response split inside a character', async
   const child = spawn(process.execPath, [new URL('../bin/ez', import.meta.url).pathname, 'sample', 'read'], { env: { PATH: process.env.PATH, EZ_PLUGIN_BROKER_SOCKET: socket, EZ_RUN_ID: 'r_split' }, stdio: ['ignore', 'pipe', 'inherit'] });
   const chunks = [];
   child.stdout.on('data', chunk => chunks.push(chunk));
+  const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  t.after(() => clearTimeout(timer));
   assert.equal((await once(child, 'close'))[0], 0);
   assert.equal(Buffer.concat(chunks).toString('utf8'), 'a–b');
 });
