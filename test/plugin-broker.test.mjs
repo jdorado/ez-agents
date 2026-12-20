@@ -97,6 +97,8 @@ async function request(socketPath, payload) {
     const socket = createConnection(socketPath);
     let buffer = '';
     socket.once('error', reject);
+    // A broker that drops the connection without a reply fails the test instead of hanging it.
+    socket.once('close', () => reject(new Error('Broker closed the connection without a reply')));
     socket.on('data', chunk => {
       buffer += chunk.toString();
       const end = buffer.indexOf('\n');
@@ -108,10 +110,12 @@ async function request(socketPath, payload) {
   });
 }
 
+// Startup runs the fake docker once per plugin, a Node process that can take
+// seconds on a loaded runner; the deadline only bounds a broker that never listens.
 async function waitForSocket(socketPath) {
-  for (let attempt = 0; attempt < 100; attempt++) {
+  for (const deadline = Date.now() + 20_000; Date.now() < deadline;) {
     try { if ((await fs.stat(socketPath)).isSocket()) return; } catch {}
-    await new Promise(resolve => setTimeout(resolve, 5));
+    await new Promise(resolve => setTimeout(resolve, 10));
   }
   throw new Error('Broker socket did not start');
 }
@@ -195,6 +199,8 @@ test('broker rejects foreign agent bindings and unsafe management or request fie
 test('broker rejects resolve and invoke for a revoked run', async t => {
   const f = await fixture(t);
   const binding = await loadPluginBrokerBinding({ home: f.home, workspace: f.workspace, controlDir: f.controlDir, socket: f.socket, hostConfig: f.hostConfig, timeoutMs: 10_000 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = f.fake + path.delimiter + previousPath;
   const abort = new AbortController();
   const serving = servePluginBroker(binding, abort.signal);
   try {
@@ -210,7 +216,25 @@ test('broker rejects resolve and invoke for a revoked run', async t => {
   } finally {
     abort.abort();
     await serving;
+    process.env.PATH = previousPath;
   }
+});
+
+// Startup reaches Docker, which can take seconds; a stop requested meanwhile
+// must still end serving instead of leaving the broker listening forever.
+test('a broker stopped during startup stops serving and removes its socket', async t => {
+  const f = await fixture(t);
+  const binding = await loadPluginBrokerBinding({ home: f.home, workspace: f.workspace, controlDir: f.controlDir, socket: f.socket, hostConfig: f.hostConfig, timeoutMs: 10_000 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = f.fake + path.delimiter + previousPath;
+  const abort = new AbortController();
+  abort.abort();
+  try {
+    await servePluginBroker(binding, abort.signal);
+  } finally {
+    process.env.PATH = previousPath;
+  }
+  await assert.rejects(fs.stat(f.socket), { code: 'ENOENT' });
 });
 
 test('scheduled preflight uses authoritative configuration and rejects writes or stale revisions', async t => {
@@ -359,6 +383,8 @@ test('isolated client decodes a broker response split inside a character', async
   const child = spawn(process.execPath, [new URL('../bin/ez', import.meta.url).pathname, 'sample', 'read'], { env: { PATH: process.env.PATH, EZ_PLUGIN_BROKER_SOCKET: socket, EZ_RUN_ID: 'r_split' }, stdio: ['ignore', 'pipe', 'inherit'] });
   const chunks = [];
   child.stdout.on('data', chunk => chunks.push(chunk));
+  const timer = setTimeout(() => child.kill('SIGKILL'), 10_000);
+  t.after(() => clearTimeout(timer));
   assert.equal((await once(child, 'close'))[0], 0);
   assert.equal(Buffer.concat(chunks).toString('utf8'), 'a–b');
 });

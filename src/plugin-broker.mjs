@@ -186,6 +186,8 @@ const terminate = child => {
 };
 
 const managerCommand = async (binding, args, signal, runId) => new Promise((resolve, reject) => {
+  // The caller may have disconnected while its run was authorized; never start its command then.
+  if (signal.aborted) return reject(Error('Plugin broker request cancelled'));
   const entry = fileURLToPath(new URL('../bin/ezenciel-agents-tools.mjs', import.meta.url));
   const child = spawn(process.execPath, [entry, '--home', binding.home, ...args], {
     cwd: binding.workspace,
@@ -438,7 +440,9 @@ export async function servePluginBroker(binding, signal = new AbortController().
     for (const admission of admissions.keys()) admissions.delete(admission);
     server.close();
   };
+  // A stop requested during startup has already fired and never fires again.
   signal.addEventListener('abort', stop, { once: true });
+  if (signal.aborted) stop();
   await new Promise(resolve => server.once('close', resolve));
   signal.removeEventListener('abort', stop);
   await fs.rm(binding.socket, { force: true });
