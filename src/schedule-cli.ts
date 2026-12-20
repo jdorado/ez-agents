@@ -95,7 +95,9 @@ The run records each attempt, setup, failure category and any reported reset tim
 Trigger runs an existing task once with its saved instructions, AI and delivery binding in a fresh session. Reuse the request key after an uncertain result; the regular schedule is unchanged.
 Creates a scheduled task. Instructions are text, never shell commands.
 Use --now to run once. Run completion is not delivery proof.
-Edit replaces the full schedule from the revision you read (show prints it); a changed revision is rejected.
+Edit changes only the flags it is given, on the revision you read (show prints it); a changed revision is rejected.
+It keeps everything else: name, text or script with its args, trigger with its start, until and timezone, AI setup,
+condition, preflight, overlap and defer. Naming --script again without --arg clears its args; --until= or --when= clears that setting.
 It applies only while the task has no queued or running occurrence. --stage applies it to future occurrences
 and lets those occurrences finish with their captured instructions and settings. Edit needs the running relay.
 Edit keeps the paused/enabled state; only pause/resume toggle it.
@@ -225,21 +227,32 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
     if(!owned(schedule))throw new Error('Schedule ownership mismatch')
     result=await callDeliverySocket(socketPath,{op:'triggerSchedule',payload:{scheduleId:id,revision:schedule.revision,key:v.key,...(caller ? {callerRunId:caller.id} : {})}})
   }else if(action==='create' || action==='edit'){
-    if(action==='edit' && (!id || !owned(await scheduler.get(id))))throw new Error('Unknown schedule')
+    const previousSchedule = action === 'edit' && id ? await scheduler.get(id) : undefined
+    if(action==='edit' && (!previousSchedule || !owned(previousSchedule)))throw new Error('Unknown schedule')
     if(action==='edit' && !v['expected-revision'])throw new Error('Edit requires --expected-revision REVISION (the revision shown by show ID)')
     if(action==='create' && (v['expected-revision'] || v.stage))throw new Error('--expected-revision and --stage apply to edit only')
     if(action==='create' && id && (await scheduler.list()).some(s=>s.id===id))throw new Error('Schedule exists; use edit')
-    if([v.now,v.at,v.cron,v['every-seconds']].filter(Boolean).length!==1)throw new Error('Choose exactly one trigger')
-    if([v.text,v['text-file'],v.script].filter(Boolean).length!==1)throw new Error('Choose --text, --text-file or --script')
-    if(v.script && (v.cli || v.model || v.effort || v.fallback || v['clear-fallbacks']))throw new Error('Script schedules run no model; --cli, --model, --effort and --fallback do not apply')
+    // Create needs a trigger and instructions; edit starts from the saved schedule and changes only the flags given.
+    const given=(...values:unknown[])=>values.filter(value=>value!==undefined).length
+    const triggers=given(v.now,v.at,v.cron,v['every-seconds']), instructions=given(v.text,v['text-file'],v.script)
+    if(triggers>1 || (!previousSchedule && !triggers))throw new Error('Choose exactly one trigger')
+    if(instructions>1 || (!previousSchedule && !instructions))throw new Error('Choose --text, --text-file or --script')
+    const script=v.script ?? (instructions ? undefined : previousSchedule?.script?.id)
+    if(script!==undefined && (v.cli || v.model || v.effort || v.fallback || v['clear-fallbacks']))throw new Error('Script schedules run no model; --cli, --model, --effort and --fallback do not apply')
     if(v.fallback && v['clear-fallbacks'])throw new Error('Choose --fallback or --clear-fallbacks')
-    if(v.arg && !v.script)throw new Error('--arg applies to script schedules only')
-    const start=v.start || new Date(Date.now()+1000).toISOString()
-    const trigger:Trigger=v.now ? {at:new Date(Date.now()+1000).toISOString()} : v.at ? {at:v.at} :
-      v.cron ? {cron:v.cron,timezone:v.timezone!,start,until:v.until} : {everySeconds:Number(v['every-seconds']),start,until:v.until}
+    if(v.arg && script===undefined)throw new Error('--arg applies to script schedules only')
+    const saved=previousSchedule?.trigger, recurring=saved && !('at' in saved) ? saved : undefined
+    // Without a new trigger, a flag the saved trigger cannot hold is refused rather than dropped.
+    if(!triggers && saved && (recurring ? v.timezone!==undefined && !('cron' in recurring) : given(v.start,v.until,v.timezone)))
+      throw new Error('--start and --until apply to recurring triggers and --timezone to cron; give the new trigger too')
+    const start=v.start ?? recurring?.start ?? new Date(Date.now()+1000).toISOString()
+    const until=v.until===undefined ? recurring?.until : v.until || undefined
+    const timezone=(v.timezone ?? (recurring && 'cron' in recurring ? recurring.timezone : undefined))!
+    const trigger:Trigger=v.now ? {at:new Date(Date.now()+1000).toISOString()} : v.at!==undefined ? {at:v.at} :
+      v.cron!==undefined ? {cron:v.cron,timezone,start,until} : v['every-seconds']!==undefined ? {everySeconds:Number(v['every-seconds']),start,until} :
+      recurring ? ('cron' in recurring ? {cron:recurring.cron,timezone,start,until} : {everySeconds:recurring.everySeconds,start,until}) : saved!
+    const when=(v.when===undefined ? previousSchedule?.when : v.when || undefined) as 'unreviewed-failures' | undefined
     if(v['clear-preflight'] && v['preflight-file']) throw Error('Choose one preflight operation')
-    const previousSchedule = action === 'edit' ? await scheduler.get(id!) : undefined
-    // New tasks start enabled; edit compares the revision and keeps the paused/enabled state under the schedule lock.
     const write = (input: Parameters<Scheduler['save']>[0]) => action === 'create' ? scheduler.save(input, true) :
       // A bounded ledger read keeps the schedule lock short.
       scheduler.edit(input, v['expected-revision']!, () => callDeliverySocket(socketPath, { op: 'list' }, 10_000).then(r => r as RunRecord[]).catch(error => {
@@ -252,19 +265,22 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
     if (v['defer-while-foreground'] && v['no-defer-while-foreground']) throw new Error('Choose --defer-while-foreground or --no-defer-while-foreground')
     const deferWhileForeground = v['no-defer-while-foreground'] ? undefined
       : v['defer-while-foreground'] || previousSchedule?.deferWhileForeground ? true : undefined
-    if (overlap && (v.now || v.at)) throw new Error('--overlap applies to recurring tasks (--every-seconds or --cron)')
+    if (overlap && 'at' in trigger) throw new Error('--overlap applies to recurring tasks (--every-seconds or --cron); a one-time edit of an overlapping task needs --overlap 1')
     const preflight = v['clear-preflight'] ? undefined : v['preflight-file'] ? JSON.parse(await readFile(v['preflight-file'],'utf8')) : previousSchedule?.preflight
     const origin = caller?.application ?? caller?.delivery
     const delivery = previousSchedule ? previousSchedule.delivery : (origin ? {bindingId:origin.bindingId,scope:origin.scope} : undefined)
     if (!delivery && !owner.telegramChatId) throw new Error('Create the schedule from an authenticated channel turn to bind its reply destination')
-    if (v.script) {
-      result=await show(await write({id:id || 's_'+randomUUID(),name:v.name || v.script,preflight,overlap,deferWhileForeground,
-        originRunId:previousSchedule?.originRunId ?? caller?.scheduled?.originRunId ?? caller?.id,delivery,text:'',when:v.when as 'unreviewed-failures' | undefined,trigger,enabled:true,owner,
-        script:{id:v.script,args:v.arg ?? []}}))
+    // New tasks start enabled; scheduler.edit re-reads the paused/enabled state under the schedule lock.
+    const kept={preflight,overlap,deferWhileForeground,when,trigger,enabled:previousSchedule?.enabled ?? true,owner,delivery,
+      originRunId:previousSchedule?.originRunId ?? caller?.scheduled?.originRunId ?? caller?.id}
+    if (script!==undefined) {
+      // --script and its --arg values are one unit: naming the script again without --arg clears its arguments.
+      const args=v.arg ?? (v.script===undefined ? previousSchedule?.script?.args : undefined) ?? []
+      result=await show(await write({...kept,id:id || 's_'+randomUUID(),name:v.name ?? previousSchedule?.name ?? script,text:'',script:{id:script,args}}))
       console.log(JSON.stringify(result,null,2));return
     }
-    const saved = previousSchedule?.execution
-    const [previous, ...previousFallbacks] = saved ? scheduledSetups(saved) : []
+    const savedExecution = previousSchedule?.execution
+    const [previous, ...previousFallbacks] = savedExecution ? scheduledSetups(savedExecution) : []
     const state = await control.status()
     const selected = state.ai?.presets.find(p => p.id === state.ai!.selectedId)
     const base = v.cli ? initialPreset(v.cli) : previous || selected || initialPreset(process.env.EZ_EXECUTOR_CLI || 'codex')
@@ -272,10 +288,9 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
     const preset = executionOverrides(choice.cli, choice, v.model, v.effort)
     if (!isPreset(preset)) throw new Error('Invalid task AI selection')
     const fallbacks = v['clear-fallbacks'] ? undefined : v.fallback ? v.fallback.map(fallbackSetup) : previousFallbacks
-    result=await show(await write({id:id || 's_'+randomUUID(),name:v.name || 'Task',
-      preflight,overlap,deferWhileForeground,
-      originRunId:previousSchedule?.originRunId ?? caller?.scheduled?.originRunId ?? caller?.id,delivery,text:v.text || await readFile(v['text-file']!,'utf8'),when:v.when as 'unreviewed-failures' | undefined,trigger,enabled:true,owner,
-      execution:{sessionId:saved?.sessionId || randomUUID(),preset,...(fallbacks?.length ? {fallbacks} : {})}}))
+    const text=v.text ?? (v['text-file']!==undefined ? await readFile(v['text-file'],'utf8') : previousSchedule!.text)
+    result=await show(await write({...kept,id:id || 's_'+randomUUID(),name:v.name ?? previousSchedule?.name ?? 'Task',text,
+      execution:{sessionId:savedExecution?.sessionId || randomUUID(),preset,...(fallbacks?.length ? {fallbacks} : {})}}))
   }else{
     if(!id)throw new Error('ID required')
     if(action==='cancel'){
