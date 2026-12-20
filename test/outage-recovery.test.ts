@@ -50,8 +50,8 @@ test('a failed event write ends that run cleanly and keeps the host executor ser
   await waitFor(async () => Boolean(await readFile(path.join(directory, 'heartbeat.json'))))
   await ownerRun(controlDir, 'r_disk_full')
   await writeFile(path.join(directory, 'r_disk_full.request.json'), JSON.stringify({ texts: ['a'], options: { cli: 'grok' } }))
-  await waitFor(async () => await gone(path.join(directory, 'r_disk_full.running.json')) && await gone(path.join(directory, 'r_disk_full.request.json')))
-  assert.ok(await gone(path.join(directory, 'r_disk_full.process.json')))
+  // Cleanup removes the claim files one by one: wait for all of them, not the first.
+  await waitFor(async () => (await Promise.all(['request', 'running', 'process'].map(kind => gone(path.join(directory, `r_disk_full.${kind}.json`))))).every(Boolean))
   // The same executor still claims and completes the next run.
   await ownerRun(controlDir, 'r_after')
   await writeFile(path.join(directory, 'r_after.request.json'), JSON.stringify({ texts: ['b'], options: { cli: 'grok' } }))

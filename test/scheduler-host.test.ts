@@ -35,9 +35,10 @@ test('host transport keeps chat responsive beside a schedule in the bound mind',
     await runs.create({id:badId,chatId:101,telegramUserId:101,texts:['blocked'],execution:{sessionId:randomUUID(),preset:{id:'fixture',name:'Fixture',cli:'grok',model:savedModel}},scheduled:{id:badId,revision:'v',dueAt:new Date().toISOString(),pairedAt:'paired'}})
     await runs.patch(badId,{status:'running'})
     await writeFile(join(dir,badId+'.request.json'),JSON.stringify({texts:['blocked'],options:{cli:'grok',model:requestedModel}}))
-    await until(async()=> (await exists(badId+'.events')).includes('"stream":"exit"'))
+    // The exit event precedes claim cleanup; wait for the claim to close.
+    await until(async()=> (await exists(badId+'.events')).includes('"stream":"exit"') && !(await exists(badId+'.process.json')))
     assert.match(await exists(badId+'.events'),new RegExp(reason))
-    assert.equal(await exists(badId+'.process.json'),'','host must reject before engine spawn')
+    assert.doesNotMatch(stdout(await exists(badId+'.events')),/"cwd"/,'host must reject before engine spawn')
   }
   await runs.patch(id,{status:'running'})
   await submit(id)

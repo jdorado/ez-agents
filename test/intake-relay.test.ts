@@ -53,7 +53,9 @@ const fixture = async (overrides: Partial<Config> = {}) => {
     const relay = createRelay(config, async (texts, options) => {
       launched.push(texts)
       launchOptions.push(options)
-      const child = spawn(process.execPath, ['-e', 'setTimeout(() => {}, 50)'])
+      // The executor runs until the test ends it (finishRuns or stop), never on a timer,
+      // so whether a run is still running or queued does not depend on machine speed.
+      const child = spawn(process.execPath, ['-e', 'process.stdin.resume()'])
       children.push(child)
       await once(child, 'spawn')
       return { child, cleanup: async () => {}, stdout: '' }
@@ -93,6 +95,16 @@ const fixture = async (overrides: Partial<Config> = {}) => {
     async restart() {
       await relay.stop()
       relay = make()
+    },
+    /** Ends every executor, including those the completions start, until no run is queued or running. */
+    async finishRuns() {
+      const runs = new RunStore(dir)
+      for (let i = 0; i < 500; i++) {
+        for (const child of children) child.stdin?.end()
+        if (!(await runs.list()).some((r) => r.status === 'queued' || r.status === 'running')) return
+        await new Promise((resolve) => setTimeout(resolve, 10))
+      }
+      throw new Error('Fixture runs did not finish')
     },
     async close() {
       await relay.stop()
@@ -237,7 +249,7 @@ test('an approved any-conversation channel grant admits unknown private and grou
     assert.deepEqual(batch.events.map(event=>event.id).sort(),['tg_202_2','tg_n303_3'])
     assert.equal((await tasks.match('telegram',registration.bindingId,batch.events.slice(0,1)))?.id,proposal.id)
     await f.relay.drainSources()
-    await new Promise(resolve=>setTimeout(resolve,80));await f.relay.drainSources()
+    await f.relay.drainSources() // A second pass admits nothing twice.
     const externalRuns=(await new RunStore(f.dir).list()).filter(run=>run.taskId===proposal.id)
     assert.deepEqual(externalRuns.map(run=>run.external?.eventIds[0]).sort(),['tg_202_2','tg_n303_3'])
   } finally { await f.close() }
@@ -342,19 +354,15 @@ test('new conversation gives the started one a single silent close turn in its o
   const f = await fixture()
   try {
     const runs = new RunStore(f.dir), store = new ControlStore(f.dir, 1000)
-    const settled = async () => {
-      for (let i = 0; i < 200 && (await runs.list()).some((r) => ['queued', 'running'].includes(r.status)); i++)
-        await new Promise((resolve) => setTimeout(resolve, 10))
-    }
     await f.relay.bot.handleUpdate(message(1, '/new'))
     assert.equal(f.launched.length, 0) // an unstarted conversation has nothing to keep
     await f.relay.bot.handleUpdate(message(2, 'My sister is called Ana'))
     await f.relay.drainInbox(true)
-    await settled()
+    await f.finishRuns()
     const first = (await store.getActiveSession())!
     assert.equal(first.hasStarted, true)
     await f.relay.bot.handleUpdate(message(3, '/new'))
-    await settled()
+    await f.finishRuns()
     assert.deepEqual(f.launched.at(-1), [SESSION_CLOSE_PROMPT])
     const close = (await runs.list()).find((r) => r.sessionClose)!
     assert.equal(close.execution!.sessionId, first.sessionId)
@@ -619,7 +627,7 @@ test('Telegram and application image/PDF/text use identical native attachment me
       assert.equal(application.ownerId,telegram.ownerId)
       assert.equal(application.execution?.sessionId,telegram.execution?.sessionId)
       assert.deepEqual(application.execution?.preset,telegram.execution?.preset)
-      await new Promise(resolve=>setTimeout(resolve,200))
+      await f.finishRuns()
     }
   } finally {globalThis.fetch=originalFetch;await f.close()}
 })

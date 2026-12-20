@@ -96,9 +96,10 @@ send({id:q.id,result:q.method==='thread/goal/get'?{goal:null}:{}})});setInterval
   for(const value of [0,-1,1.5])assert.equal(await runCodexSession({workspace:'/tmp',controlDir:'/tmp/control',prompt:'x',codexAutoCompactTokens:value},{launch,emit:()=>{}}),1)
   const result=runCodexSession({workspace:'/tmp',controlDir:'/tmp/control',prompt:'first',sessionId:'native-chat',isResume:true,codexAutoCompactTokens:32000},
     {launch,emit:line=>output.push(line),steerable:fn=>{steer=fn}})
-  for(let i=0;i<200 && !output.some(line=>line.includes('thread.started'));i++)await new Promise(r=>setTimeout(r,10))
-  await new Promise(r=>setTimeout(r,50))
-  assert.equal(await steer('second'),true)
+  // steer() answers false, sending nothing, until the session has seen its turn start.
+  let steered=false
+  for(let i=0;i<500 && !(steered=Boolean(steer) && await steer('second'));i++)await new Promise(r=>setTimeout(r,10))
+  assert.equal(steered,true)
   assert.equal(await result,0)
   assert.equal(await steer('late'),false,'no active turn: the input queues instead')
   assert.equal(seen[0].threadId,'native-chat')

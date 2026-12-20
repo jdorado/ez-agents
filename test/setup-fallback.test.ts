@@ -898,5 +898,5 @@ test('socket quota retry shares the admission lock with timed scheduler starts',
     assert.equal(f.launches.length,2)
     assert.equal((await f.runs.get(f.run.id))!.status,'running')
     await f.relay.drainSources();assert.equal(f.launches.length,2,'no duplicate native child')
-  } finally { release();await f.close();await running }
+  } finally { release();await f.relay.stop();await running;await f.close() }
 })
