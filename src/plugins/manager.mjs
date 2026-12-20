@@ -418,6 +418,8 @@ const dockerInvocation = argv => process.env.EZ_DOCKER_COMPOSE === 'standalone' 
   ? {command:'docker-compose',args:argv.slice(1)} : {command:'docker',args:argv};
 export function run(argv,{capture=false,container,signal,stdin,onStdout,onStart,timeoutMs=0,maxBytes=Infinity}={}) {
   return new Promise((resolve,reject)=>{
+    // A request cancelled before its command starts never reaches Docker.
+    if(signal?.aborted)return resolve({code:130,stdout:'',stderr:''});
     const invocation=dockerInvocation(argv),child=spawn(invocation.command,invocation.args,{env:dockerEnv(),stdio:capture?['pipe','pipe','pipe']:['inherit','inherit','inherit']});
     let stdout='',stderr='',cancelled=false,killTimer,bytes=0,failure;const decoders={out:new StringDecoder('utf8'),err:new StringDecoder('utf8')};
     if(capture) {
@@ -428,7 +430,7 @@ export function run(argv,{capture=false,container,signal,stdin,onStdout,onStart,
     const cancel=signal=>{cancelled=true;child.kill(signal);killTimer??=setTimeout(()=>child.kill('SIGKILL'),2000);};
     const term=()=>cancel('SIGTERM'),int=()=>cancel('SIGINT');
     const timeout=timeoutMs?setTimeout(()=>{failure=Error('Command timed out');term();},timeoutMs):undefined;
-    signal?.addEventListener('abort',term,{once:true});if(signal?.aborted)term();
+    signal?.addEventListener('abort',term,{once:true});
     if(onStart)onStart(child);else if(capture)child.stdin.end(stdin);
     process.on('SIGTERM',term);process.on('SIGINT',int);
     child.once('error',error=>{clearTimeout(timeout);signal?.removeEventListener('abort',term);clearTimeout(killTimer);process.off('SIGTERM',term);process.off('SIGINT',int);reject(error);});
