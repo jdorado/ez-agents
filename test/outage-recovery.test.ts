@@ -4,6 +4,7 @@ import { ownerRun } from './helpers/owner-run.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtemp, mkdir, readFile, writeFile, rm, chmod, utimes, stat, realpath } from 'node:fs/promises'
+import { writeAtomic } from '../src/atomic-write.mjs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn } from 'node:child_process'
@@ -49,12 +50,12 @@ test('a failed event write ends that run cleanly and keeps the host executor ser
   t.after(async () => { abort.abort(); await server; await rm(root, { recursive: true, force: true }) })
   await waitFor(async () => Boolean(await readFile(path.join(directory, 'heartbeat.json'))))
   await ownerRun(controlDir, 'r_disk_full')
-  await writeFile(path.join(directory, 'r_disk_full.request.json'), JSON.stringify({ texts: ['a'], options: { cli: 'grok' } }))
+  await writeAtomic(path.join(directory, 'r_disk_full.request.json'), JSON.stringify({ texts: ['a'], options: { cli: 'grok' } }))
   // Cleanup removes the claim files one by one: wait for all of them, not the first.
   await waitFor(async () => (await Promise.all(['request', 'running', 'process'].map(kind => gone(path.join(directory, `r_disk_full.${kind}.json`))))).every(Boolean))
   // The same executor still claims and completes the next run.
   await ownerRun(controlDir, 'r_after')
-  await writeFile(path.join(directory, 'r_after.request.json'), JSON.stringify({ texts: ['b'], options: { cli: 'grok' } }))
+  await writeAtomic(path.join(directory, 'r_after.request.json'), JSON.stringify({ texts: ['b'], options: { cli: 'grok' } }))
   await waitFor(async () => (await readFile(path.join(directory, 'r_after.events'), 'utf8')).includes('"stream":"exit","code":0'))
 })
 
@@ -63,7 +64,7 @@ test('client ends a run whose request and claim are gone without an exit event',
   const directory = path.join(root, 'host-executor'); await mkdir(directory)
   try {
     // A live host keeps beating, so only the missing request and claim can end this watch.
-    const beat = setInterval(() => { void writeFile(path.join(directory, 'heartbeat.json'), JSON.stringify({ at: Date.now() })) }, 200)
+    const beat = setInterval(() => { void writeAtomic(path.join(directory, 'heartbeat.json'), JSON.stringify({ at: Date.now() })).catch(() => {}) }, 200)
     const client = spawn(process.execPath, ['--import', fileURLToPath(new URL('../node_modules/tsx/dist/loader.mjs', import.meta.url)), fileURLToPath(new URL('../src/host-executor-client.ts', import.meta.url)), root, 'tg_96'], { stdio: ['pipe', 'pipe', 'pipe'] })
     let stderr = ''; client.stderr.on('data', chunk => stderr += chunk); client.stdout.resume()
     const closed = new Promise(resolve => client.once('close', resolve))
@@ -144,7 +145,7 @@ test('a persistently failing claim pass exits the host executor instead of hangi
   const lock = path.join(toolsHome, 'workspace-writer.lock'), old = new Date(Date.now() - 120_000)
   await writeFile(lock, JSON.stringify({ pid: await deadPid(), kind: 'plugin', container: 'agent-call-live' })); await utimes(lock, old, old)
   await ownerRun(controlDir, 'r_wedged')
-  await writeFile(path.join(directory, 'r_wedged.request.json'), JSON.stringify({ texts: ['a'], options: { cli: 'grok' } }))
+  await writeAtomic(path.join(directory, 'r_wedged.request.json'), JSON.stringify({ texts: ['a'], options: { cli: 'grok' } }))
   assert.match(await outcome, /Stale workspace-writer.lock/)
 })
 
@@ -163,14 +164,14 @@ test('a failed cleanup removal does not leak the foreground lane or the claim', 
   // A directory where the cancel marker belongs: reading it fails, and so does the cleanup removal.
   await mkdir(path.join(directory, 'r_leak.cancel'))
   await ownerRun(controlDir, 'r_leak')
-  await writeFile(path.join(directory, 'r_leak.request.json'), JSON.stringify({ texts: ['a'], options: { cli: 'grok' } }))
+  await writeAtomic(path.join(directory, 'r_leak.request.json'), JSON.stringify({ texts: ['a'], options: { cli: 'grok' } }))
   await waitFor(async () => (await readFile(path.join(directory, 'r_leak.events'), 'utf8')).includes('"stream":"exit","code":1') && await gone_(path.join(directory, 'r_leak.running.json')))
   await ownerRun(controlDir, 'r_next')
-  await writeFile(path.join(directory, 'r_next.request.json'), JSON.stringify({ texts: ['b'], options: { cli: 'grok' } }))
+  await writeAtomic(path.join(directory, 'r_next.request.json'), JSON.stringify({ texts: ['b'], options: { cli: 'grok' } }))
   await waitFor(async () => (await readFile(path.join(directory, 'r_next.events'), 'utf8')).includes('"stream":"exit","code":0'))
   // The claim is released too: the same run id (a fallback attempt reuses it) is claimed again.
   await rm(path.join(directory, 'r_leak.cancel'), { recursive: true })
-  await writeFile(path.join(directory, 'r_leak.request.json'), JSON.stringify({ texts: ['c'], options: { cli: 'grok' } }))
+  await writeAtomic(path.join(directory, 'r_leak.request.json'), JSON.stringify({ texts: ['c'], options: { cli: 'grok' } }))
   await waitFor(async () => (await readFile(path.join(directory, 'r_leak.events'), 'utf8')).includes('"stream":"exit","code":0'))
 })
 

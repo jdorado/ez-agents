@@ -3,6 +3,7 @@ import { ownerRun } from './helpers/owner-run.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { mkdtemp, mkdir, readFile, writeFile, rm, realpath, symlink } from 'node:fs/promises'
+import { writeAtomic } from '../src/atomic-write.mjs'
 import path from 'node:path'
 import { tmpdir } from 'node:os'
 import { serveHostExecutor, refreshAgentCatalog } from '../src/host-executor.js'
@@ -73,7 +74,7 @@ test('isolated Codex execution uses the bound sandbox setting, never a job overr
         },async()=>[])
         for(let n=0;n<300;n++){try{await readFile(path.join(directory,'heartbeat.json'));break}catch{await new Promise(r=>setTimeout(r,20))}}
         await readFile(path.join(directory,'heartbeat.json'))
-        await writeFile(path.join(directory,'tg_42.request.json'),JSON.stringify({texts:['test'],options:{cli,codexSandbox:'external'}}))
+        await writeAtomic(path.join(directory,'tg_42.request.json'),JSON.stringify({texts:['test'],options:{cli,codexSandbox:'external'}}))
         let events=''
         for(let n=0;n<300;n++){try{events=await readFile(path.join(directory,'tg_42.events'),'utf8');if(events.includes('"stream":"exit"'))break}catch{}await new Promise(r=>setTimeout(r,20))}
         assert.match(events,/"stream":"exit","code":0/)
@@ -162,7 +163,7 @@ test('host execution resolves a declared provider from the bound agent, not a la
     // The selected model was advertised at startup. A later catalog probe
     // can fail while the client remains able to execute the selected model.
     await rm(path.join(controlDir, 'cli', 'codex', 'models_cache.json'))
-    await writeFile(path.join(directory, 'r_provider.request.json'), JSON.stringify({
+    await writeAtomic(path.join(directory, 'r_provider.request.json'), JSON.stringify({
       texts: ['hello'], options: {cli: 'codex', provider: 'openrouter', model: provider.models[0], effort: 'max'},
     }))
     let events = ''
@@ -235,7 +236,7 @@ test('one installed CLI executes two agent bindings with separate minds and sani
       assert.equal(JSON.parse(await readFile(path.join(dir,'heartbeat.json'),'utf8')).version,packageVersion)
       const release = await workspaceLease(agent.toolsHome)
       await ownerRun(agent.controlDir, `r_${agent.name}`)
-      await writeFile(path.join(dir,`r_${agent.name}.request.json`),JSON.stringify({texts:['test'],options:{workspace:'/wrong',controlDir:'/wrong',toolsHome:'/wrong',cli:'grok',timeoutMs:5000}}))
+      await writeAtomic(path.join(dir,`r_${agent.name}.request.json`),JSON.stringify({texts:['test'],options:{workspace:'/wrong',controlDir:'/wrong',toolsHome:'/wrong',cli:'grok',timeoutMs:5000}}))
       await new Promise(r=>setTimeout(r,300))
       await readFile(path.join(dir,`r_${agent.name}.request.json`))
       await assert.rejects(readFile(path.join(dir,`r_${agent.name}.process.json`)),{code:'ENOENT'})
@@ -310,17 +311,17 @@ test('one installed CLI executes two agent bindings with separate minds and sani
     const runs=new RunStore(agents[0].controlDir)
     await runs.create({id:'r_hold',execution:{sessionId:crypto.randomUUID(),preset:{id:'fixture',name:'Fixture',cli:'grok',model:'fixture-model'}},chatId:101,telegramUserId:101,texts:['test'],scheduled:{id:'held',revision:'v1',dueAt:new Date().toISOString(),pairedAt:new Date().toISOString()}})
     await runs.patch('r_hold',{status:'running'})
-    await writeFile(path.join(directory,'r_hold.request.json'),JSON.stringify({texts:['test'],options:{cli:'grok',model:'fixture-model'}}))
+    await writeAtomic(path.join(directory,'r_hold.request.json'),JSON.stringify({texts:['test'],options:{cli:'grok',model:'fixture-model'}}))
     for(let n=0;n<100;n++){try{await readFile(path.join(directory,'r_hold.process.json'));break}catch{await new Promise(r=>setTimeout(r,20))}}
     await new RunStore(agents[0].controlDir).create({id:'r_schedule_queued',execution:{sessionId:crypto.randomUUID(),preset:{id:'fixture',name:'Fixture',cli:'grok',model:'fixture-model'}},chatId:101,telegramUserId:101,texts:['test'],scheduled:{id:'shared',revision:'v1',dueAt:new Date().toISOString(),pairedAt:new Date().toISOString()}})
     await new RunStore(agents[0].controlDir).patch('r_schedule_queued',{status:'running'})
-    await writeFile(path.join(directory,'r_schedule_queued.request.json'),JSON.stringify({texts:['test'],options:{cli:'grok',model:'fixture-model',sharedWorkspace:'/wrong'}}))
+    await writeAtomic(path.join(directory,'r_schedule_queued.request.json'),JSON.stringify({texts:['test'],options:{cli:'grok',model:'fixture-model',sharedWorkspace:'/wrong'}}))
     const otherDirectory=path.join(agents[1].controlDir,'host-executor')
     await ownerRun(agents[1].controlDir,'r_other_shared')
-    await writeFile(path.join(otherDirectory,'r_other_shared.request.json'),JSON.stringify({texts:['test'],options:{cli:'grok'}}))
+    await writeAtomic(path.join(otherDirectory,'r_other_shared.request.json'),JSON.stringify({texts:['test'],options:{cli:'grok'}}))
     await runs.create({id:'tg_42',chatId:101,telegramUserId:101,messageId:42,texts:['Chat while scheduled work runs']})
     await runs.patch('tg_42',{status:'running'})
-    await writeFile(path.join(directory,'tg_42.request.json'),JSON.stringify({texts:['Chat while scheduled work runs'],options:{cli:'grok'}}))
+    await writeAtomic(path.join(directory,'tg_42.request.json'),JSON.stringify({texts:['Chat while scheduled work runs'],options:{cli:'grok'}}))
     const completed=async(dir:string,id:string)=>{
       let output=''
       for(let n=0;n<200;n++){try{output=await readFile(path.join(dir,id+'.events'),'utf8');if(output.includes('"stream":"exit"'))break}catch{}await new Promise(r=>setTimeout(r,20))}
@@ -334,7 +335,7 @@ test('one installed CLI executes two agent bindings with separate minds and sani
     await completed(directory,'r_schedule_queued')
     assert.equal(await workspaceLease(agents[0].toolsHome),undefined)
     await ownerRun(agents[0].controlDir,'tg_43')
-    await writeFile(path.join(directory,'tg_43.request.json'),JSON.stringify({texts:['Hold chat'],options:{cli:'grok'}}))
+    await writeAtomic(path.join(directory,'tg_43.request.json'),JSON.stringify({texts:['Hold chat'],options:{cli:'grok'}}))
     for(let n=0;n<100;n++){try{if(JSON.parse(await readFile(path.join(directory,'tg_43.process.json'),'utf8')).pid)break}catch{await new Promise(r=>setTimeout(r,20))}}
     await readFile(path.join(directory,'tg_43.running.json'))
     assert.doesNotMatch(await readFile(path.join(directory,'r_hold.events'),'utf8'),/"stream":"exit"/)
@@ -540,7 +541,7 @@ test('cross-CLI admission uses the advertised catalog without another discovery 
     for(let n=0;n<300;n++){try{await readFile(path.join(directory,'heartbeat.json'));break}catch{await new Promise(r=>setTimeout(r,20))}}
     await readFile(path.join(directory,'heartbeat.json'))
     await ownerRun(controlDir,'r_advertised')
-    await writeFile(path.join(directory,'r_advertised.request.json'),JSON.stringify({
+    await writeAtomic(path.join(directory,'r_advertised.request.json'),JSON.stringify({
       texts:['hello'],options:{cli:'codex',model:'cached-model'},
     }))
     let events=''
@@ -593,7 +594,7 @@ test('host transport runs a registered script from the run record and refuses ch
         scheduled:{id:'s_guard',revision:'rev1',dueAt:'2026-10-07T11:15:00.000Z',pairedAt:owner.pairedAt}})
       await runs.patch(id,{status:'running'})
       // The request cannot choose the command, script or workspace.
-      await writeFile(path.join(directory,`${id}.request.json`),JSON.stringify({texts:['x'],options:{workspace:'/wrong',cli:'grok',script:{id:'other',args:['injected']},timeoutMs:0}}))
+      await writeAtomic(path.join(directory,`${id}.request.json`),JSON.stringify({texts:['x'],options:{workspace:'/wrong',cli:'grok',script:{id:'other',args:['injected']},timeoutMs:0}}))
       let events:any[]=[]
       for(let n=0;n<300;n++){try{events=(await readFile(path.join(directory,`${id}.events`),'utf8')).trim().split('\n').map(l=>JSON.parse(l));if(events.some(e=>e.stream==='exit'))break}catch{}await new Promise(r=>setTimeout(r,20))}
       return events
@@ -629,7 +630,7 @@ test('a native process that settles during launch records completion without han
  t.after(async()=>{abort.abort();await server;await rm(root,{recursive:true,force:true})})
  for(let n=0;n<300;n++){try{await readFile(path.join(directory,'heartbeat.json'));break}catch{await new Promise(r=>setTimeout(r,20))}}
  await ownerRun(controlDir,'r_fast_native')
- await writeFile(path.join(directory,'r_fast_native.request.json'),JSON.stringify({texts:['fast'],options:{cli:'grok'}}))
+ await writeAtomic(path.join(directory,'r_fast_native.request.json'),JSON.stringify({texts:['fast'],options:{cli:'grok'}}))
  let events=''
  for(let n=0;n<300;n++){try{events=await readFile(path.join(directory,'r_fast_native.events'),'utf8');if(events.includes('"stream":"exit"'))break}catch{}await new Promise(r=>setTimeout(r,20))}
  assert.match(events,/"stream":"exit","code":0/)
@@ -657,7 +658,7 @@ test('retiring native generation preserves its run while the replacement claims 
  a=serveHostExecutor(installation,stopA.signal,launch,async()=>[],retireA.signal)
  await wait(()=>exists(path.join(directory,'heartbeat.json')))
  await ownerRun(controlDir,'r_old_generation')
- await writeFile(path.join(directory,'r_old_generation.request.json'),JSON.stringify({texts:['old'],options:{cli:'grok'}}))
+ await writeAtomic(path.join(directory,'r_old_generation.request.json'),JSON.stringify({texts:['old'],options:{cli:'grok'}}))
  await wait(async()=>children.has('r_old_generation'))
  retireA.abort()
  await wait(async()=>!await exists(path.join(directory,'worker.lock')))
@@ -665,7 +666,7 @@ test('retiring native generation preserves its run while the replacement claims 
  b=serveHostExecutor(installation,stopB.signal,launch,async()=>[])
  await wait(()=>exists(path.join(directory,'worker.lock')))
  await ownerRun(controlDir,'r_new_generation')
- await writeFile(path.join(directory,'r_new_generation.request.json'),JSON.stringify({texts:['new'],options:{cli:'grok'}}))
+ await writeAtomic(path.join(directory,'r_new_generation.request.json'),JSON.stringify({texts:['new'],options:{cli:'grok'}}))
  await wait(async()=>children.has('r_new_generation'))
  assert.deepEqual(launched,['r_old_generation','r_new_generation'])
  children.get('r_old_generation')!.stdin!.end('done')
@@ -695,7 +696,7 @@ test('a scheduled setup the host catalog refuses is a pre-run rejection that con
     server=serveHostExecutor({cli:'grok',agents:[{name:'test',workspace,controlDir,binDir:root}]},abort.signal,async()=>{launched=true;throw new Error('must not launch')},
       async()=>[{cli:'claude',model:'sonnet',name:'Sonnet',efforts:['medium']}])
     for(let n=0;n<300;n++){try{await readFile(path.join(directory,'heartbeat.json'));break}catch{await new Promise(r=>setTimeout(r,20))}}
-    await writeFile(path.join(directory,'r_haiku.request.json'),JSON.stringify({texts:['check'],options:{cli:'claude',model:'haiku'}}))
+    await writeAtomic(path.join(directory,'r_haiku.request.json'),JSON.stringify({texts:['check'],options:{cli:'claude',model:'haiku'}}))
     let events=''
     for(let n=0;n<300;n++){try{events=await readFile(path.join(directory,'r_haiku.events'),'utf8');if(events.includes('"stream":"exit"'))break}catch{}await new Promise(r=>setTimeout(r,20))}
     assert.match(events,/Model haiku is not in the installed client catalog for claude/)

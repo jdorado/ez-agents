@@ -925,7 +925,10 @@ else if(a[0]==='cp')fs.readFileSync(0);
  // A restarted supervisor adopts its own generation as is.
  first.p.kill('SIGKILL');await first.closed;
  const restarted=(await calls()).length,second=start();t.after(()=>second.p.kill('SIGTERM'));
- await wait(async()=>(await calls()).slice(restarted).some(a=>a[0]==='inspect'&&a.at(-1)===replacement));
+ // Its startup adoption check uses the lock's short ID; its main loop, after the decision, the full ID.
+ // (A docker call the killed supervisor left running can still log a full-ID inspect.)
+ const adopting=restarted+await wait(async()=>(await calls()).slice(restarted).findIndex(a=>a[0]==='inspect'&&a.at(-1)===replacement.slice(0,12))+1);
+ await wait(async()=>(await calls()).slice(adopting).some(a=>a[0]==='inspect'&&a.at(-1)===replacement));
  assert.deepEqual((await calls()).slice(restarted).filter(a=>a.includes('create')||a[0]==='start'||a[0]==='kill'),[],second.output());
  // A replacement that fails (here its create) leaves the draining worker and its run alone.
  second.p.kill('SIGKILL');await second.closed;

@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { writeAtomic } from '../src/atomic-write.mjs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { spawn, spawnSync } from 'node:child_process'
@@ -427,7 +428,7 @@ test('host transport admits only the active chat attempt and forwards Claude sum
       return { child, cleanup: async () => {}, stdout: '' }
     }, async () => [{ cli: 'claude', model: 'opus', name: 'Opus', efforts: ['high'] }, { cli: 'claude', authProfile: 'claude2', model: 'opus', name: 'Opus', efforts: ['high'] }])
     const events = async () => { for (let n = 0; n < 150; n++) { try { const text = await readFile(join(directory, id + '.events'), 'utf8'); if (text.includes('"stream":"exit"')) return text } catch {}; await new Promise(r => setTimeout(r, 20)) } throw new Error('No exit event') }
-    const request = (options: object) => writeFile(join(directory, id + '.request.json'), JSON.stringify({ texts: ['work'], options }))
+    const request = (options: object) => writeAtomic(join(directory, id + '.request.json'), JSON.stringify({ texts: ['work'], options }))
     for (let n = 0; n < 100 && !await readFile(join(directory, 'heartbeat.json')).then(() => true, () => false); n++) await new Promise(r => setTimeout(r, 20))
     const { rm: remove } = await import('node:fs/promises')
     // The rejected default login is no longer admitted for this run.

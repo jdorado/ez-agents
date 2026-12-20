@@ -32,6 +32,7 @@ test('cancellation stops detached tool descendants even after their parent exits
       await new Promise(resolve=>setTimeout(resolve,30))
     }
     const closed = new Promise(resolve=>parent.once('close',resolve))
+    const cancelledAt = Date.now()
     terminateJob(parent, async () => {
       const snapshot = await processSnapshot()
       parent.kill('SIGTERM')
@@ -40,10 +41,10 @@ test('cancellation stops detached tool descendants even after their parent exits
     }); terminateJob(parent)
     await closed
     // The tool ignores SIGTERM: only the escalation's SIGKILL, after its 3 s grace and a
-    // process snapshot, stops it. Wait until its 30 ms heartbeat stays unchanged for 300 ms.
+    // process snapshot, stops it. Past that point, wait until its 30 ms heartbeat stays unchanged for 300 ms.
     const stopBy = Date.now()+15000
     let last = await readFile(heartbeat,'utf8'), since = Date.now()
-    while (Date.now()-since < 300) {
+    while (Date.now()-since < 300 || Date.now() < cancelledAt+3300) {
       assert.ok(Date.now()<stopBy,'detached tool must stop updating')
       await new Promise(resolve=>setTimeout(resolve,30))
       const current = await readFile(heartbeat,'utf8')

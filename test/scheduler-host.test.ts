@@ -2,6 +2,7 @@ import { ownerRun } from './helpers/owner-run.js'
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { mkdtemp, mkdir, writeFile, readFile, rm, realpath } from 'node:fs/promises'
+import { writeAtomic } from '../src/atomic-write.mjs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { randomUUID } from 'node:crypto'
@@ -26,7 +27,7 @@ test('host transport keeps chat responsive beside a schedule in the bound mind',
  try{
   await until(async()=>Boolean(await exists('heartbeat.json')))
   await runs.create({id,chatId:101,telegramUserId:101,texts:['slow'],execution:{sessionId:randomUUID(),preset:{id:'fixture',name:'Fixture',cli:'grok',model:'fixture-model'}},scheduled:{id:'s',revision:'v',dueAt:new Date().toISOString(),pairedAt:'paired'}})
-  const submit=async(id:string)=>writeFile(join(dir,id+'.request.json'),JSON.stringify({texts:['fixture'],options:{workspace:'/evil',controlDir:'/evil',cli:'grok',model:'fixture-model',timeoutMs:1}}))
+  const submit=async(id:string)=>writeAtomic(join(dir,id+'.request.json'),JSON.stringify({texts:['fixture'],options:{workspace:'/evil',controlDir:'/evil',cli:'grok',model:'fixture-model',timeoutMs:1}}))
   await ownerRun(controlDir,'tg_1')
   for(const [badId,savedModel,requestedModel,reason] of [
     ['r_schedule_missing',undefined,undefined,'saved explicit model'],
@@ -34,7 +35,7 @@ test('host transport keeps chat responsive beside a schedule in the bound mind',
   ] as const){
     await runs.create({id:badId,chatId:101,telegramUserId:101,texts:['blocked'],execution:{sessionId:randomUUID(),preset:{id:'fixture',name:'Fixture',cli:'grok',model:savedModel}},scheduled:{id:badId,revision:'v',dueAt:new Date().toISOString(),pairedAt:'paired'}})
     await runs.patch(badId,{status:'running'})
-    await writeFile(join(dir,badId+'.request.json'),JSON.stringify({texts:['blocked'],options:{cli:'grok',model:requestedModel}}))
+    await writeAtomic(join(dir,badId+'.request.json'),JSON.stringify({texts:['blocked'],options:{cli:'grok',model:requestedModel}}))
     // The exit event precedes claim cleanup; wait for the claim to close.
     await until(async()=> (await exists(badId+'.events')).includes('"stream":"exit"') && !(await exists(badId+'.process.json')))
     assert.match(await exists(badId+'.events'),new RegExp(reason))

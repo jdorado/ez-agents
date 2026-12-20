@@ -109,8 +109,15 @@ const fixture = async (overrides: Partial<Config> = {}) => {
     async close() {
       await relay.stop()
       await relay.drainInbox()
-      for (const child of children) {
-        if (child.exitCode === null && child.signalCode === null) await once(child, 'close')
+      // relay.stop() terminates every executor; one left running fails the test instead of hanging the file.
+      const live = children.filter((child) => child.exitCode === null && child.signalCode === null)
+      let timer: ReturnType<typeof setTimeout> | undefined
+      const stopped = await Promise.race([Promise.all(live.map((child) => once(child, 'close'))).then(() => true),
+        new Promise<false>((resolve) => { timer = setTimeout(resolve, 10000, false) })])
+      clearTimeout(timer)
+      if (!stopped) {
+        for (const child of live) child.kill('SIGKILL')
+        throw new Error('relay.stop() left an executor running')
       }
       // Completion bookkeeping runs asynchronously after the process close event.
       const runs = new RunStore(dir)
@@ -249,7 +256,8 @@ test('an approved any-conversation channel grant admits unknown private and grou
     assert.deepEqual(batch.events.map(event=>event.id).sort(),['tg_202_2','tg_n303_3'])
     assert.equal((await tasks.match('telegram',registration.bindingId,batch.events.slice(0,1)))?.id,proposal.id)
     await f.relay.drainSources()
-    await f.relay.drainSources() // A second pass admits nothing twice.
+    await f.finishRuns()
+    await f.relay.drainSources() // A pass after both runs finished and released their events admits nothing twice.
     const externalRuns=(await new RunStore(f.dir).list()).filter(run=>run.taskId===proposal.id)
     assert.deepEqual(externalRuns.map(run=>run.external?.eventIds[0]).sort(),['tg_202_2','tg_n303_3'])
   } finally { await f.close() }

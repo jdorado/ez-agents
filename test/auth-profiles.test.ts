@@ -3,6 +3,7 @@ import { ownerRun } from './helpers/owner-run.js'
 import assert from 'node:assert/strict'
 import test from 'node:test'
 import { lstat, mkdir, mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises'
+import { writeAtomic } from '../src/atomic-write.mjs'
 import { spawn, spawnSync } from 'node:child_process'
 import { tmpdir } from 'node:os'
 import path from 'node:path'
@@ -127,7 +128,7 @@ test('catalog offers provisioned profiles only; host refuses a request that chan
   }, async () => catalog)
   try {
     const exit = async (id: string, options: Record<string, unknown>) => {
-      await writeFile(path.join(directory, `${id}.request.json`), JSON.stringify({ texts: ['hello'], options }))
+      await writeAtomic(path.join(directory, `${id}.request.json`), JSON.stringify({ texts: ['hello'], options }))
       for (let n = 0; n < 200; n++) {
         const events = await readFile(path.join(directory, `${id}.events`), 'utf8').catch(() => '')
         const code = events.match(/"stream":"exit","code":(\d+)/)?.[1]
