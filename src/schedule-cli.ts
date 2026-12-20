@@ -238,11 +238,13 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
     if(triggers>1 || (!previousSchedule && !triggers))throw new Error('Choose exactly one trigger')
     if(instructions>1 || (!previousSchedule && !instructions))throw new Error('Choose --text, --text-file or --script')
     const script=v.script ?? (instructions ? undefined : previousSchedule?.script?.id)
-    if(script && (v.cli || v.model || v.effort || v.fallback || v['clear-fallbacks']))throw new Error('Script schedules run no model; --cli, --model, --effort and --fallback do not apply')
+    if(script!==undefined && (v.cli || v.model || v.effort || v.fallback || v['clear-fallbacks']))throw new Error('Script schedules run no model; --cli, --model, --effort and --fallback do not apply')
     if(v.fallback && v['clear-fallbacks'])throw new Error('Choose --fallback or --clear-fallbacks')
-    if(v.arg && !script)throw new Error('--arg applies to script schedules only')
+    if(v.arg && script===undefined)throw new Error('--arg applies to script schedules only')
     const saved=previousSchedule?.trigger, recurring=saved && !('at' in saved) ? saved : undefined
-    if(!triggers && saved && !recurring && given(v.start,v.until,v.timezone))throw new Error('--start, --until and --timezone apply to recurring triggers')
+    // Without a new trigger, a flag the saved trigger cannot hold is refused rather than dropped.
+    if(!triggers && saved && (recurring ? v.timezone!==undefined && !('cron' in recurring) : given(v.start,v.until,v.timezone)))
+      throw new Error('--start and --until apply to recurring triggers and --timezone to cron; give the new trigger too')
     const start=v.start ?? recurring?.start ?? new Date(Date.now()+1000).toISOString()
     const until=v.until===undefined ? recurring?.until : v.until || undefined
     const timezone=(v.timezone ?? (recurring && 'cron' in recurring ? recurring.timezone : undefined))!
@@ -263,7 +265,7 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
     if (v['defer-while-foreground'] && v['no-defer-while-foreground']) throw new Error('Choose --defer-while-foreground or --no-defer-while-foreground')
     const deferWhileForeground = v['no-defer-while-foreground'] ? undefined
       : v['defer-while-foreground'] || previousSchedule?.deferWhileForeground ? true : undefined
-    if (overlap && 'at' in trigger) throw new Error('--overlap applies to recurring tasks (--every-seconds or --cron)')
+    if (overlap && 'at' in trigger) throw new Error('--overlap applies to recurring tasks (--every-seconds or --cron); a one-time edit of an overlapping task needs --overlap 1')
     const preflight = v['clear-preflight'] ? undefined : v['preflight-file'] ? JSON.parse(await readFile(v['preflight-file'],'utf8')) : previousSchedule?.preflight
     const origin = caller?.application ?? caller?.delivery
     const delivery = previousSchedule ? previousSchedule.delivery : (origin ? {bindingId:origin.bindingId,scope:origin.scope} : undefined)
@@ -271,7 +273,7 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
     // New tasks start enabled; scheduler.edit re-reads the paused/enabled state under the schedule lock.
     const kept={preflight,overlap,deferWhileForeground,when,trigger,enabled:previousSchedule?.enabled ?? true,owner,delivery,
       originRunId:previousSchedule?.originRunId ?? caller?.scheduled?.originRunId ?? caller?.id}
-    if (script) {
+    if (script!==undefined) {
       // --script and its --arg values are one unit: naming the script again without --arg clears its arguments.
       const args=v.arg ?? (v.script===undefined ? previousSchedule?.script?.args : undefined) ?? []
       result=await show(await write({...kept,id:id || 's_'+randomUUID(),name:v.name ?? previousSchedule?.name ?? script,text:'',script:{id:script,args}}))
