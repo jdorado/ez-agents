@@ -90,6 +90,34 @@ test('edit keeps a paused agent or script schedule paused and an enabled one ena
  }
 })
 
+test('edit with only --cron keeps name, text, enabled=false, preflight and the rest of the saved schedule',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'ez-schedule-keep-'));t.after(()=>rm(dir,{recursive:true,force:true}))
+ const ledger=await serveTestLedger(dir);t.after(()=>ledger.stop())
+ const control=new ControlStore(dir,1000),workspace=join(dir,'workspace'),preflightFile=join(dir,'preflight.json')
+ await control.requestPairing(101,101);await control.approveOwner(101)
+ await mkdir(workspace);await writeFile(join(workspace,'guard.mjs'),'')
+ await new Scripts(dir).save({id:'guard',owner:(await control.status()).owner!,workspace,entry:'guard.mjs',interpreter:'node',args:[],timeoutSeconds:60},true)
+ const preflight={on:'changed',checks:[{alias:'filings',args:['--since','2h']}]}
+ await writeFile(preflightFile,JSON.stringify(preflight))
+ const env={...process.env,EZ_CONTROL_DIR:dir,EZ_RUN_ID:''}
+ const cli=async(...args:string[])=>JSON.parse((await exec(process.execPath,[bin,...args],{env})).stdout)
+ const start='2026-12-01T00:00:00+04:00'
+ const created=await cli('create','filing-watch','--name','filing-watch','--model','gpt-6-astra','--text','Check new filings',
+  '--cron','0 */2 * * 1-5','--timezone','Asia/Dubai','--start',start,'--until','2027-12-01T00:00:00+04:00',
+  '--preflight-file',preflightFile,'--overlap','2','--defer-while-foreground','--when','unreviewed-failures')
+ await cli('pause','filing-watch')
+ const edited=await cli('edit','filing-watch','--expected-revision',created.revision,'--cron','0 */2 * * *')
+ assert.equal(edited.name,'filing-watch');assert.equal(edited.text,'Check new filings');assert.equal(edited.enabled,false)
+ assert.deepEqual(edited.preflight,preflight)
+ assert.deepEqual(edited.trigger,{...created.trigger,cron:'0 */2 * * *'})
+ for(const key of ['execution','overlap','deferWhileForeground','when','delivery','originRunId'])assert.deepEqual(edited[key],created[key],key)
+ // A script schedule keeps its script, args and name when only the trigger changes.
+ const script=await cli('create','sweep','--script','guard','--arg=--fast','--name','Sweep','--every-seconds','3600','--start',start)
+ const moved=await cli('edit','sweep','--expected-revision',script.revision,'--every-seconds','7200')
+ assert.deepEqual(moved.script,{id:'guard',args:['--fast']});assert.equal(moved.name,'Sweep')
+ assert.deepEqual(moved.trigger,{everySeconds:7200,start})
+})
+
 test('edit compares the read revision, refuses busy tasks unless staged and needs the relay',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'ez-schedule-safe-edit-'));t.after(()=>rm(dir,{recursive:true,force:true}))
  const ledger=await serveTestLedger(dir);t.after(()=>ledger.stop())

@@ -23,8 +23,12 @@ ezenciel-agents-schedule cancel RUN_ID
 ```
 
 Use `--text-file` for longer instructions. `edit ID --expected-revision REVISION`
-replaces the complete schedule with a new revision; use the same trigger/name/text
-flags as `create`. `REVISION` is the `revision` printed by `show`, `list`,
+saves a new revision that changes only the flags given, with the same flags as
+`create`. Everything else is kept: name, text or script and its arguments, the
+trigger with its start, end and timezone, AI setup, condition, preflight, overlap
+and defer setting. `edit ID --expected-revision R --cron '0 */2 * * *'` changes the
+cadence alone. Naming `--script` again without `--arg` clears its arguments, and an
+empty `--until=` or `--when=` clears that setting. `REVISION` is the `revision` printed by `show`, `list`,
 `create` or a previous `edit`. If the schedule changed since that revision, the
 edit is rejected and nothing is written: read it again and reapply the change.
 It keeps the paused/enabled state: an edited paused task stays paused until `resume`.
