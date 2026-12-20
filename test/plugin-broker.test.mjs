@@ -195,6 +195,8 @@ test('broker rejects foreign agent bindings and unsafe management or request fie
 test('broker rejects resolve and invoke for a revoked run', async t => {
   const f = await fixture(t);
   const binding = await loadPluginBrokerBinding({ home: f.home, workspace: f.workspace, controlDir: f.controlDir, socket: f.socket, hostConfig: f.hostConfig, timeoutMs: 10_000 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = f.fake + path.delimiter + previousPath;
   const abort = new AbortController();
   const serving = servePluginBroker(binding, abort.signal);
   try {
@@ -210,7 +212,25 @@ test('broker rejects resolve and invoke for a revoked run', async t => {
   } finally {
     abort.abort();
     await serving;
+    process.env.PATH = previousPath;
   }
+});
+
+// Startup reaches Docker, which can take seconds; a stop requested meanwhile
+// must still end serving instead of leaving the broker listening forever.
+test('a broker stopped during startup stops serving and removes its socket', async t => {
+  const f = await fixture(t);
+  const binding = await loadPluginBrokerBinding({ home: f.home, workspace: f.workspace, controlDir: f.controlDir, socket: f.socket, hostConfig: f.hostConfig, timeoutMs: 10_000 });
+  const previousPath = process.env.PATH;
+  process.env.PATH = f.fake + path.delimiter + previousPath;
+  const abort = new AbortController();
+  abort.abort();
+  try {
+    await servePluginBroker(binding, abort.signal);
+  } finally {
+    process.env.PATH = previousPath;
+  }
+  await assert.rejects(fs.stat(f.socket), { code: 'ENOENT' });
 });
 
 test('scheduled preflight uses authoritative configuration and rejects writes or stale revisions', async t => {
