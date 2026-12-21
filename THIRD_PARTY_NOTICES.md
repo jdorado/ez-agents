@@ -10,7 +10,7 @@ Direct runtime dependencies: grammy (MIT), tsx (MIT). Development dependencies
 include TypeScript (Apache-2.0) and Node type definitions (MIT). The runtime
 image installs ffmpeg, Poppler (`poppler-utils`, GPL-2.0-or-later), Debian packages, and these reviewed CLI versions:
 `@openai/codex` (Apache-2.0; the build resolves and records the selected version),
-`opencode-ai` 1.19.6 (MIT), `@earendil-works/pi-coding-agent` 1.10.0 (MIT), and
+`opencode-ai` 1.19.6 (MIT), `@earendil-works/pi-coding-agent` 1.9.0 (MIT), and
 `@anthropic-ai/claude-code` 2.1.354 (proprietary; Anthropic's legal agreements,
 as referenced by its installed LICENSE.md, govern use). Preserve its installed
 license and README; it is not covered by this repository's MIT license. Redistributing the image
