@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.106.0
+
+- The relay image moves Claude Code from 2.1.341 to 2.1.354, the first release that knows `claude-opus-5-6` and `claude-sonnet-5-6`. 2.1.354 was published on Dec 21 and ships inside its seven-day hold by owner approval the same day. The exception covers only `@anthropic-ai/claude-code` 2.1.354 and its platform packages on that install step; every other version and package keeps the hold, so the next pin is held again. Host-capable agents that run the host's own Claude Code are not changed by this release.
+
 ## 0.105.0
 
 - `ezenciel-agents-schedule edit` changes only the flags it is given and keeps everything else: name, text or script and its arguments, the trigger with its start, end and timezone, AI setup, condition, preflight, overlap and defer setting. Changing only a cadence (`edit ID --expected-revision R --cron '0 */2 * * *'`) was refused unless the instructions and the timezone were restated, and an edit that restated them rebuilt the schedule from `create` defaults: the Stocks `filing-watch` schedule was renamed "Task" (Dec 20), the trigger restarted from the time of the edit, and a saved end or `--when` condition was dropped. An empty `--until=` or `--when=` clears that setting; naming `--script` again without `--arg` clears its arguments; a flag the kept trigger cannot hold, such as `--timezone` on an every-seconds task, is refused. Callers that restate every flag keep working, but a flag they leave out (`--name`, `--start`, `--until`, `--when`) now keeps the saved value instead of resetting or dropping it. An empty `--name=` or `--start=` is refused instead of falling back to a default.

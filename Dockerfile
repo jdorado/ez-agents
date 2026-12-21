@@ -52,8 +52,13 @@ ARG PI_CLI_VERSION=1.9.0
 RUN pnpm add --global --ignore-scripts @earendil-works/pi-coding-agent@${PI_CLI_VERSION} && command -v pi
 # Isolated agents select Claude Code from the relay menu with an agent-bound
 # CLAUDE_CONFIG_DIR login (control/cli/claude). Pin the reviewed CLI.
-ARG CLAUDE_CLI_VERSION=2.1.341
-RUN pnpm add --global --allow-build=@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} && command -v claude && claude --version
+# 2.1.354, the first release that knows claude-opus-5-6 and claude-sonnet-5-6, is an
+# owner-approved exception to the seven-day hold (2026-12-21). The exclude names that
+# exact version of the CLI and its platform packages, so no later pin inherits it.
+ARG CLAUDE_CLI_VERSION=2.1.354
+RUN for platform in '' -linux-x64 -linux-arm64 -linux-x64-musl -linux-arm64-musl -darwin-x64 -darwin-arm64 -win32-x64 -win32-arm64; do \
+      set -- "$@" "--config.minimumReleaseAgeExclude=@anthropic-ai/claude-code${platform}@2.1.354"; done \
+    && pnpm add --global "$@" --allow-build=@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} @anthropic-ai/claude-code@${CLAUDE_CLI_VERSION} && command -v claude && claude --version
 # Isolated agents select Antigravity from the relay menu with an agent-bound
 # HOME login (control/cli/agy). Pin the reviewed release; runs never self-update.
 RUN --mount=type=bind,from=agy,target=/tmp/agy tar -xzf /tmp/agy/agy.tar.gz -C /tmp antigravity && install -m 0755 /tmp/antigravity /usr/local/bin/agy && rm /tmp/antigravity && AGY_CLI_DISABLE_AUTO_UPDATE=true HOME=/tmp agy --version

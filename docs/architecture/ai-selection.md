@@ -71,7 +71,7 @@ answers its local `initialize` control request (stream-json, no model turn) with
 models the login can select and each one's effort levels; they are listed alongside
 the client default. A failed read keeps the client default only. Values that are not
 plain names (for example a `[1m]` variant) are not offered. A versioned model name (for example
-`claude-sonnet-5-5`) is offered by adding a `claude` entry to the agent's curated
+`claude-sonnet-5-6`) is offered by adding a `claude` entry to the agent's curated
 `control/ai-models.json`; the alias `sonnet` always means the client's current Sonnet. Other installed clients
 offer their own default only in this slice. OpenCode lists the installed `opencode models`
 catalog with the whitelisted executor environment, so only models the relay can actually
