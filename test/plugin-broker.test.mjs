@@ -274,9 +274,9 @@ test('scheduled preflight uses authoritative configuration and rejects writes or
     const invalid=await request(f.socket,payload);assert.equal(invalid.ok,false);
     assert.equal(invalid.error,'Scheduled plugin preflight returned invalid output');assert(!JSON.stringify(invalid).includes('SECRET-token-xyz'));
     // A check that fails says why: the plugin's stderr, redacted and bounded, never its stdout.
-    await fs.writeFile(path.join(f.fake,'docker'), `#!${process.execPath}\nif(process.argv.includes('run')){process.stdout.write('PRIVATE-stdout');process.stderr.write('api_key=hunter2 '+'x '.repeat(9000));process.exitCode=1;}\n`, {mode:0o700});
+    await fs.writeFile(path.join(f.fake,'docker'), `#!${process.execPath}\nif(process.argv.includes('run')){process.stdout.write('PRIVATE-stdout');process.stderr.write('Traceback '+'x'.repeat(200000)+' frame'.repeat(300)+'\\napi_key=hunter2\\nValueError: at most 40 symbols\\n');process.exitCode=1;}\n`, {mode:0o700});
     const refused=await request(f.socket,payload);assert.equal(refused.ok,false);
-    assert.match(refused.error,/^Preflight sample exited 1: /);assert(refused.error.length<=500);assert(!/PRIVATE-stdout|hunter2/.test(refused.error));
+    assert.match(refused.error,/^Preflight sample exited 1: /);assert.match(refused.error,/ValueError: at most 40 symbols$/);assert(refused.error.length<=500);assert(!/PRIVATE-stdout|hunter2/.test(refused.error));
     await fs.writeFile(path.join(f.fake,'docker'), `#!${process.execPath}\nif(process.argv.includes('run')){process.stderr.write('filings spec refused: at most 40 symbols, got 41; api_key=hunter2\\n');process.exitCode=1;}\n`, {mode:0o700});
     assert.equal((await request(f.socket,payload)).error,'Preflight sample exited 1: filings spec refused: at most 40 symbols, got 41; api_key=[redacted]');
     await scheduler.save({...schedule,enabled:false});

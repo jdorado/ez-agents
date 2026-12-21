@@ -242,6 +242,9 @@ const authorizeTaskCapability=async(binding,request)=>{
   if(!taskCommandAllowed(selected.command,grant))throw Error('Task capability is not an eligible installed command')
   return {grant,selected}
 }
+// Why a scheduled check failed, on one line. A long output keeps its end, where a traceback names the cause;
+// the input is cut first because redaction is slow on megabytes.
+const failureTail = text => [...clip(redactFailure(text.slice(-8192)), 4096)].slice(-400).join('');
 const invokePlugin = async (binding, request, signal, scheduledPreflight = false) => {
   const startedAt = new Date().toISOString();
   let plugin = request.alias;
@@ -385,8 +388,8 @@ export async function servePluginBroker(binding, signal = new AbortController().
               const selected=recordForAlias(await registry(binding.home),check.alias);
               const result=await invokePlugin(binding,{alias:check.alias,args:check.args,revision:selected.record.revision,runId:`preflight_${request.scheduleId}`,id:randomUUID(),since:request.since},abort.signal,true);
               // The caller records why: the plugin's own stderr, never its stdout, redacted and bounded.
-              if(!result.ok) throw Error(`Preflight ${check.alias} could not run: ${clip(redactFailure(result.error), 400)}`);
-              if(result.code!==0) throw Error(`Preflight ${check.alias} exited ${result.code}: ${clip(redactFailure(result.stderr), 400) || 'no error output'}`);
+              if(!result.ok) throw Error(`Preflight ${check.alias} could not run: ${failureTail(result.error)}`);
+              if(result.code!==0) throw Error(`Preflight ${check.alias} exited ${result.code}: ${failureTail(result.stderr) || 'no error output'}`);
               try { values.push(JSON.parse(result.stdout)); } catch { throw Error('Scheduled plugin preflight returned invalid output'); }
             }
             response(socket,{version:1,id:request.id,ok:true,result:combinePreflight(values)});
