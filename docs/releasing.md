@@ -25,7 +25,9 @@ separate release bot is not required.
    installs the highest release at least seven days old at or below it. The image's pinned native CLIs
    (Claude, OpenCode, pi) must also be at least seven days old; the Dockerfile's global
    pnpm rc (`minimum-release-age`) fails the build on an immature pin, so re-pin to the
-   newest version older than seven days (`npm view <pkg> time`).
+   newest version older than seven days (`npm view <pkg> time`). Only an owner
+   can waive the hold, for one exact version: exclude `name@version` on that install
+   step (never the bare name) and state it in CHANGELOG.md.
    Main relay: `EZ_RELAY_IMAGE=ez-release-runtime node docker/smoke.mjs`.
    Isolated executor: `EZ_RELAY_IMAGE=ez-release-runtime node docker/isolated-executor-smoke.mjs`.
    The WhatsApp Compose overlay has no separate relay image; verify its
