@@ -373,14 +373,14 @@ test('a changed-preflight receipt names the run that took its fingerprint',async
  const s=await at('b'.repeat(64)).save({...f.input,preflight:{on:'changed',checks:[{alias:'work',args:[]}]},trigger:{everySeconds:60,start}})
  await at('b'.repeat(64)).tick(f.owner,f.runs,f.now)
  const [first]=await f.runs.list()
- assert.equal((await f.scheduler.preflightReceipt(s)).runId,first.id)
+ assert.equal((await f.scheduler.preflightReceipt(s))?.runId,first.id)
  await f.runs.patch(first.id,{status:'completed'})
  await at('b'.repeat(64)).tick(f.owner,f.runs,f.now+60000)
  assert.equal((await f.runs.list()).length,1)
- assert.equal((await f.scheduler.preflightReceipt(s)).runId,first.id)
+ assert.equal((await f.scheduler.preflightReceipt(s))?.runId,first.id)
  await at('c'.repeat(64)).tick(f.owner,f.runs,f.now+120000)
  const second=(await f.runs.list()).find(r=>r.id!==first.id)!
- assert.equal((await f.scheduler.preflightReceipt(s)).runId,second.id)
+ assert.equal((await f.scheduler.preflightReceipt(s))?.runId,second.id)
 })
 test('a tick checks due schedules side by side, a bounded number at a time',async t=>{
  const f=await fixture(t), start=new Date(f.now).toISOString()

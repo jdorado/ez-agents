@@ -15,6 +15,8 @@ export type StatusInput = {
   // createdAt of each failed or unconfirmed send, oldest first.
   delivery: { failed: string[]; unknown: string[] }
   unavailableSources: string[]
+  // Enabled schedules whose preflight keeps failing, so their work is being skipped.
+  failingPreflights: { name: string; since: string; reason: string }[]
   // The foreground run that waits for the workspace, if any.
   waitingRunId?: string
   // Message previews appear in private owner chats only.
@@ -86,6 +88,9 @@ export const statusReport = (input: StatusInput): StatusView => {
     ...(blocked.length > 3 ? [`${blocked.length} external runs blocked: isolated execution unavailable`]
       : blocked.map(run => `<b>${escapeHtml(label(run, input))}</b> blocked: isolated execution unavailable`)),
     ...(input.unavailableSources.length ? [`Event sources unavailable: ${escapeHtml(input.unavailableSources.join(', '))}`] : []),
+    ...input.failingPreflights.slice(0, ROWS).map(({ name, since: from, reason }) =>
+      `<b>${escapeHtml(name)}</b> skipped: preflight failing for ${escapeHtml(since(from, now) ?? '<1m')} · ${escapeHtml(clip(reason, 200))}`),
+    ...(input.failingPreflights.length > ROWS ? [`+${input.failingPreflights.length - ROWS} more schedules with a failing preflight · /tasks`] : []),
   ].map(item => `• ${item}`)
 
   const failures = [

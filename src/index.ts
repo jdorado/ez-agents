@@ -1057,6 +1057,8 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
     const ai = await control.aiState(aiMenu.initial)
     const selected = ai.presets.find((p) => p.id === ai.selectedId)!
     const discovered = await discoverDefaults(config.workspace, { codexHome, claudeHome: claudeConfigHome(config.controlDir), nativeCodexFallback: true })
+    const owner = (await control.status()).owner
+    const tasks = owner ? ownedScheduledTasks(await scheduler.listTasksReadOnly(all).catch(() => []), owner) : []
     const view = statusReport({
       now: Date.now(),
       runs: all,
@@ -1066,6 +1068,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
       incoming: await inbox.status(),
       delivery: runs.deliveryProblems(),
       unavailableSources: [...unavailableSources],
+      failingPreflights: tasks.flatMap(({ name, preflightFailure }) => preflightFailure ? [{ name, ...preflightFailure }] : []),
       ...(waitingForHost && running ? { waitingRunId: running.id } : {}),
       privateChat: ctx.chat?.type === 'private',
       ...(config.executorCli === 'grok' ? { note: 'Known limitation: interrupted Grok sessions may stall on resume. /new explicitly resets the conversation.' } : {}),

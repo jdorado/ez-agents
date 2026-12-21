@@ -3,6 +3,13 @@ import { callLocalSocket } from './delivery-socket-client.mjs'
 
 export type Preflight = {on: 'eligible' | 'changed'; checks: {alias: string; args: string[]}[]}
 export type PreflightReceipt = {eligible: boolean; fingerprint: string; observedAt: string; count: number; runId?: string}
+// What the cursor keeps while the check fails: the last good observation (its fingerprint and runId still
+// decide 'changed' admission) plus the failure. A successful check replaces the whole receipt.
+export type PreflightFailure = {state: 'unavailable'; observedAt: string; since: string; reason: string; skipped: number}
+export type SavedPreflight = Partial<PreflightReceipt> & Partial<PreflightFailure>
+// Persistent means it cost an occurrence; a failure still inside its retry window is not reported.
+export const persistentFailure = (saved?: SavedPreflight): Pick<PreflightFailure,'since'|'reason'|'skipped'> | undefined =>
+ saved?.state==='unavailable' && saved.skipped ? {since:saved.since!,reason:saved.reason!,skipped:saved.skipped} : undefined
 export function validPreflight(v: unknown): v is Preflight {
  const p=v as Preflight
  return Boolean(p && !Array.isArray(p) && Object.keys(p).every(k=>['on','checks'].includes(k)) && ['eligible','changed'].includes(p.on) &&

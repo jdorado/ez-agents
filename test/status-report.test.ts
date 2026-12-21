@@ -10,7 +10,7 @@ const preset = (cli: string, authProfile: string | undefined, model: string) =>
 const run = (id: string, change: Partial<RunRecord>): RunRecord => ({ version: 2, id, texts: [], status: 'queued', createdAt: at(1), ...change })
 const input = (change: Partial<StatusInput> = {}): StatusInput => ({
   now, runs: [], names: new Map(), system: ['Relay: running · v0.1.0-beta.69', 'Host transport: running · v0.1.0-beta.69'],
-  scheduledLimit: 6, incoming: { pending: 0, failed: 0 }, delivery: { failed: [], unknown: [] }, unavailableSources: [], privateChat: true, ...change,
+  scheduledLimit: 6, incoming: { pending: 0, failed: 0 }, delivery: { failed: [], unknown: [] }, unavailableSources: [], failingPreflights: [], privateChat: true, ...change,
 })
 
 test('an idle relay is green and says nothing needs attention', () => {
@@ -55,6 +55,14 @@ test('work, attention and recent failures carry their details, worst-first and c
   const order = ['▶ Work', '⚠ Needs attention', 'Recent failures', 'System'].map(title => view.html.indexOf(title))
   assert.deepEqual(order, [...order].sort((x, y) => x - y))
   assert.deepEqual([view.stop, view.cancel, view.retry], [true, true, true])
+})
+
+test('a schedule whose preflight keeps failing needs attention, with its reason and since when', () => {
+  const failing = { name: 'filing-<watch>', since: at(300), reason: 'Preflight ezstocks-work exited 1: at most 40 symbols' }
+  const view = statusReport(input({ failingPreflights: [failing] }))
+  assert.match(view.html, /^<b>🟡 Ez · idle · 1 needs attention<\/b>/)
+  assert.ok(view.html.includes('• <b>filing-&lt;watch&gt;</b> skipped: preflight failing for 5h 0m · Preflight ezstocks-work exited 1: at most 40 symbols'), view.html)
+  assert.ok(statusReport(input({ failingPreflights: Array(7).fill(failing) })).html.includes('• +2 more schedules with a failing preflight'))
 })
 
 test('message previews stay out of group chats and a down host turns the headline red', () => {

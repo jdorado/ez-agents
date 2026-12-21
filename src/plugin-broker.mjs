@@ -1,4 +1,6 @@
 import { combinePreflight } from './schedule-preflight.js';
+import { redactFailure } from './failure.js';
+import { clip } from './format.js';
 import * as fs from 'node:fs/promises';
 import {callDeliverySocket} from './delivery-socket-client.mjs';
 import path from 'node:path';
@@ -382,7 +384,9 @@ export async function servePluginBroker(binding, signal = new AbortController().
             for(const check of condition.checks) {
               const selected=recordForAlias(await registry(binding.home),check.alias);
               const result=await invokePlugin(binding,{alias:check.alias,args:check.args,revision:selected.record.revision,runId:`preflight_${request.scheduleId}`,id:randomUUID(),since:request.since},abort.signal,true);
-              if(!result.ok || result.code!==0) throw Error('Scheduled plugin preflight unavailable');
+              // The caller records why: the plugin's own stderr, never its stdout, redacted and bounded.
+              if(!result.ok) throw Error(`Preflight ${check.alias} could not run: ${clip(redactFailure(result.error), 400)}`);
+              if(result.code!==0) throw Error(`Preflight ${check.alias} exited ${result.code}: ${clip(redactFailure(result.stderr), 400) || 'no error output'}`);
               try { values.push(JSON.parse(result.stdout)); } catch { throw Error('Scheduled plugin preflight returned invalid output'); }
             }
             response(socket,{version:1,id:request.id,ok:true,result:combinePreflight(values)});
