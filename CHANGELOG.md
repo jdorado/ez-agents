@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.107.0
+
+- A schedule whose preflight keeps failing now says so. The plugin broker used to replace a failing check's error with "Scheduled plugin preflight unavailable" and the relay wrote only that to its log, so a check that failed on every occurrence looked healthy: the Stocks `filing-watch` schedule ran nothing for hours on Dec 21 with no reason recorded. While a check fails, `preflightReceipt` in `ezenciel-agents-schedule show` and `list` now also holds `reason` (the plugin's exit code and the end of its stderr, on one redacted line of at most 500 characters), `since` (the first failure in a row) and `skipped` (occurrences given up on). Once an occurrence has been skipped, Telegram `/status` lists the schedule under "Needs attention" and `/tasks` shows the failure, including for a one-time task whose only occurrence was skipped. The next successful scheduled check clears it. A failure that recovers on its retry appears in neither. When a check runs, how it is retried and what starts a run are unchanged, and `failures` still lists failed runs only.
+
 ## 0.106.0
 
 - The relay image moves Claude Code from 2.1.341 to 2.1.354, the first release that knows `claude-opus-5-6` and `claude-sonnet-5-6`. 2.1.354 was published on Dec 21 and ships inside its seven-day hold by owner approval the same day. The exception covers only `@anthropic-ai/claude-code` 2.1.354 and its platform packages on that install step; every other version and package keeps the hold, so the next pin is held again. Host-capable agents that run the host's own Claude Code are not changed by this release.
