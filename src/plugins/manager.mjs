@@ -570,7 +570,7 @@ export async function prepareCommand(home,alias,args,{revision,exclude,publish,i
     const container=`${record.project}-call-${randomUUID()}`;
     // The application context must reach the command container as an
     // environment variable. A top-level `compose --env-file` only feeds
-    // variable interpolation in both Compose v1 and v2, so the container never
+    // variable interpolation, so the container never
     // receives it; a one-shot override file sets the service environment
     // directly and keeps the value out of the process argument list.
     // The broker passes a relay-resolved task context; host task calls resolve their lease here.
@@ -812,8 +812,7 @@ export async function main(args) {
       const current=await registry(home),latest=current.plugins[name];
       if(latest?.revision!==record.revision)throw Error('Plugin changed during lifecycle request');
       const currentConfig=await json(path.join(home,'config.json'));
-      // A host-side Compose v2 operation may have rewritten this file with
-      // fields that the broker's bundled Compose v1 does not understand.
+      // Read back what the current bindings and secrets produce, not the file a previous operation left.
       await refreshRecordCompose(home,currentConfig,latest);
       if(action==='logs')return emit({plugin:name,logs:await checked([...composeArgs(latest),'logs','--tail','100','--no-color'])});
       const ps = process.env.EZ_DOCKER_COMPOSE === 'standalone' ? ['ps', '--all'] : ['ps', '--all', '--format', 'json'];
