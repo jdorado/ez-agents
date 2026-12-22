@@ -396,10 +396,9 @@ export async function compose(config, record, secrets={}, home) {
         return [key,(value.prefix||'')+secrets[value.secret]+(value.suffix||'')];
       })),...(s.workspace?{EZ_AGENT_WORKSPACE:config.workspace}:{})}}:{}),...(s.command?{command:s.command}:{})};
   }
-  // Keep the persisted descriptor portable between the host supervisor's
-  // Compose v2 and the isolated broker's bundled Compose v1. Project identity
-  // is always supplied with --project-name, so a top-level name is unnecessary.
-  return attachShared({version:'3.8',services,volumes,...(Object.keys(networks).length?{networks}:{})}, record);
+  // Project identity is always supplied with --project-name, so a top-level name is unnecessary.
+  // No `version` either: Compose warns about it on the stderr of every plugin call.
+  return attachShared({services,volumes,...(Object.keys(networks).length?{networks}:{})}, record);
 }
 async function refreshRecordCompose(home, config, record) {
   await checkFolders(config, record, home);
@@ -409,11 +408,10 @@ async function refreshRecordCompose(home, config, record) {
 function dockerEnv() {
   return Object.fromEntries(['HOME','PATH','LANG','LC_ALL','TMPDIR','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','BUILDX_CONFIG','EZ_DOCKER_COMPOSE'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]));
 }
-// A plugin call's stderr belongs to the agent. Host Compose v2 adds its container progress and the persisted
-// descriptor's `version` deprecation warning to every call; quiet both. The isolated broker's Compose v1 has neither
-// and rejects the flags, so its argv is unchanged.
-export const quietCompose = argv => process.env.EZ_DOCKER_COMPOSE === 'standalone' || argv[0] !== 'compose'
-  ? argv : ['--log-level','error','compose','--progress','quiet',...argv.slice(1)];
+// A plugin call's stderr belongs to the agent, so Compose keeps its container progress out of it. `--log-level` is a
+// Docker CLI flag; the isolated broker's standalone docker-compose does not have it.
+export const quietCompose = argv => argv[0] !== 'compose' ? argv
+  : [...(process.env.EZ_DOCKER_COMPOSE === 'standalone' ? [] : ['--log-level','error']),'compose','--progress','quiet',...argv.slice(1)];
 const dockerInvocation = argv => process.env.EZ_DOCKER_COMPOSE === 'standalone' && argv[0] === 'compose'
   ? {command:'docker-compose',args:argv.slice(1)} : {command:'docker',args:argv};
 export function run(argv,{capture=false,container,signal,stdin,onStdout,onStart,timeoutMs=0,maxBytes=Infinity}={}) {
@@ -572,7 +570,7 @@ export async function prepareCommand(home,alias,args,{revision,exclude,publish,i
     const container=`${record.project}-call-${randomUUID()}`;
     // The application context must reach the command container as an
     // environment variable. A top-level `compose --env-file` only feeds
-    // variable interpolation in both Compose v1 and v2, so the container never
+    // variable interpolation, so the container never
     // receives it; a one-shot override file sets the service environment
     // directly and keeps the value out of the process argument list.
     // The broker passes a relay-resolved task context; host task calls resolve their lease here.
@@ -814,8 +812,7 @@ export async function main(args) {
       const current=await registry(home),latest=current.plugins[name];
       if(latest?.revision!==record.revision)throw Error('Plugin changed during lifecycle request');
       const currentConfig=await json(path.join(home,'config.json'));
-      // A host-side Compose v2 operation may have rewritten this file with
-      // fields that the broker's bundled Compose v1 does not understand.
+      // Read back what the current bindings and secrets produce, not the file a previous operation left.
       await refreshRecordCompose(home,currentConfig,latest);
       if(action==='logs')return emit({plugin:name,logs:await checked([...composeArgs(latest),'logs','--tail','100','--no-color'])});
       const ps = process.env.EZ_DOCKER_COMPOSE === 'standalone' ? ['ps', '--all'] : ['ps', '--all', '--format', 'json'];

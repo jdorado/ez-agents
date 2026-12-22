@@ -181,7 +181,7 @@ test('plugin status verifies images and reports stopped, mismatched and unreacha
   assert(!JSON.stringify(s).includes('synthetic secret'));assert(calls.every(c=>!c.includes('exec')&&!c.includes('start')&&!c.includes('up')));
  }
 });
-test('isolated plugin status uses bundled Compose v1 and inspect readback',async t=>{
+test('isolated plugin status uses the bundled standalone Compose and inspect readback',async t=>{
  const f=await fixture(t,'plugin'),id='a'.repeat(64),image='sha256:'+'b'.repeat(64),previous=process.env.EZ_DOCKER_COMPOSE;
  process.env.EZ_DOCKER_COMPOSE='standalone';
  try {
