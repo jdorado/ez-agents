@@ -396,10 +396,9 @@ export async function compose(config, record, secrets={}, home) {
         return [key,(value.prefix||'')+secrets[value.secret]+(value.suffix||'')];
       })),...(s.workspace?{EZ_AGENT_WORKSPACE:config.workspace}:{})}}:{}),...(s.command?{command:s.command}:{})};
   }
-  // Keep the persisted descriptor portable between the host supervisor's
-  // Compose v2 and the isolated broker's bundled Compose v1. Project identity
-  // is always supplied with --project-name, so a top-level name is unnecessary.
-  return attachShared({version:'3.8',services,volumes,...(Object.keys(networks).length?{networks}:{})}, record);
+  // Project identity is always supplied with --project-name, so a top-level name is unnecessary.
+  // No `version` either: Compose warns about it on the stderr of every plugin call.
+  return attachShared({services,volumes,...(Object.keys(networks).length?{networks}:{})}, record);
 }
 async function refreshRecordCompose(home, config, record) {
   await checkFolders(config, record, home);
@@ -409,11 +408,10 @@ async function refreshRecordCompose(home, config, record) {
 function dockerEnv() {
   return Object.fromEntries(['HOME','PATH','LANG','LC_ALL','TMPDIR','DOCKER_HOST','DOCKER_CONTEXT','DOCKER_CONFIG','BUILDX_CONFIG','EZ_DOCKER_COMPOSE'].filter(k=>process.env[k]!==undefined).map(k=>[k,process.env[k]]));
 }
-// A plugin call's stderr belongs to the agent. Host Compose v2 adds its container progress and the persisted
-// descriptor's `version` deprecation warning to every call; quiet both. The isolated broker's Compose v1 has neither
-// and rejects the flags, so its argv is unchanged.
-export const quietCompose = argv => process.env.EZ_DOCKER_COMPOSE === 'standalone' || argv[0] !== 'compose'
-  ? argv : ['--log-level','error','compose','--progress','quiet',...argv.slice(1)];
+// A plugin call's stderr belongs to the agent, so Compose keeps its container progress out of it. `--log-level` is a
+// Docker CLI flag; the isolated broker's standalone docker-compose does not have it.
+export const quietCompose = argv => argv[0] !== 'compose' ? argv
+  : [...(process.env.EZ_DOCKER_COMPOSE === 'standalone' ? [] : ['--log-level','error']),'compose','--progress','quiet',...argv.slice(1)];
 const dockerInvocation = argv => process.env.EZ_DOCKER_COMPOSE === 'standalone' && argv[0] === 'compose'
   ? {command:'docker-compose',args:argv.slice(1)} : {command:'docker',args:argv};
 export function run(argv,{capture=false,container,signal,stdin,onStdout,onStart,timeoutMs=0,maxBytes=Infinity}={}) {

@@ -162,7 +162,7 @@ test('isolated broker authenticates an owned run, pins plugin revision, and writ
     assert.match(loud.error, /output limit/);
     assert.equal(loud.receipt.status, 'failed');
     const generated = JSON.parse(await fs.readFile(f.home + '/packages/sample/compose.json', 'utf8'));
-    assert.equal(generated.version, '3.8');
+    assert.equal(generated.version, undefined);
   } finally {
     abort.abort();
     await serving;
