@@ -1,6 +1,7 @@
-import { validPreflight, installedPreflight, type Preflight, type PreflightReceipt } from './schedule-preflight.js'
+import { validPreflight, installedPreflight, persistentFailure, type Preflight, type PreflightReceipt, type PreflightFailure, type SavedPreflight } from './schedule-preflight.js'
 import { assertEffort, assertScheduledModel } from './model-policy.js'
-import { needsFailureReview } from './failure.js'
+import { needsFailureReview, redactFailure } from './failure.js'
+import { clip } from './format.js'
 import { mkdir, readFile, readdir, writeFile, rm, stat } from 'node:fs/promises'
 import { randomUUID, createHash } from 'node:crypto'
 import { join } from 'node:path'
@@ -41,7 +42,7 @@ export type ScheduledRunSummary = {
   // First line of the already-redacted failure evidence.
   reason?: string
 }
-export type ScheduledTaskView = Schedule & { nextAt: number | null; runState?: 'queued' | 'running'; quotaWait?: QuotaWait; lastRun?: ScheduledRunSummary; scriptRevision?: string }
+export type ScheduledTaskView = Schedule & { nextAt: number | null; runState?: 'queued' | 'running'; quotaWait?: QuotaWait; lastRun?: ScheduledRunSummary; scriptRevision?: string; preflightFailure?: ReturnType<typeof persistentFailure> }
 export type ScheduledOrigin = { id: string; revision: string; dueAt: string; pairedAt: string; originRunId?: string }
 export const validScheduledOrigin = (v: unknown): v is ScheduledOrigin => {
   const s = v as ScheduledOrigin
@@ -161,7 +162,9 @@ export class Scheduler {
         const scriptRevision = s.script ? await new Scripts(this.controlDir).get(s.script.id).then(r => r.revision, () => undefined) : undefined
         const quotaWait = current.find(r => r.status === 'queued' && r.quotaWait)?.quotaWait
         const reason = last?.status === 'failed' ? last.failure?.error.split('\n')[0].slice(0,200) : undefined
-        if (!s.enabled || runState || nextAt !== null) active.push({...s,nextAt,runState,...(quotaWait ? {quotaWait} : {}),...(scriptRevision ? {scriptRevision} : {}),...(last ? {
+        const preflightFailure = s.enabled && s.preflight ? persistentFailure(await this.preflightReceipt(s)) : undefined
+        // A one-time task whose only occurrence was skipped has no next one, and still never ran.
+        if (!s.enabled || runState || nextAt !== null || preflightFailure) active.push({...s,nextAt,runState,...(preflightFailure ? {preflightFailure} : {}),...(quotaWait ? {quotaWait} : {}),...(scriptRevision ? {scriptRevision} : {}),...(last ? {
           lastRun: {status:last.status,at:last.endedAt ?? last.startedAt ?? last.createdAt,currentRevision:last.scheduled!.revision===s.revision,...(reason ? {reason} : {})},
         } : {})})
       }
@@ -227,7 +230,7 @@ export class Scheduler {
     const admitted=receipt.eligible && (s.preflight.on!=='changed' || previous.preflight?.fingerprint!==receipt.fingerprint)
     return {receipt,admitted,previous,cursor}
   }
-  async preflightReceipt(s:Schedule) {
+  async preflightReceipt(s:Schedule): Promise<SavedPreflight | undefined> {
     try {return JSON.parse(await readFile(join(this.dir,`${s.id}.${s.revision}.cursor`),'utf8')).preflight}
     catch(e) {if((e as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw e}
   }
@@ -399,15 +402,22 @@ export class Scheduler {
             await atomic(cursor,{next:future,preflight:taken ? {...preflight,runId:taken} : preflight});return}
           // An overlapping occurrence starts only for work the running ones have not taken. Keep the
           // previous receipt so a 'changed' preflight still admits this work once they finish.
-          if(active > 0 && checked.receipt.count <= active) {await atomic(cursor,{next:future,...(checked.previous.preflight ? {preflight:checked.previous.preflight} : {})});return}
-        } catch (error) {console.error('Schedule preflight unavailable',s.id,error instanceof Error ? error.message : 'Unknown error');
+          // The check answered, so a failure recorded on that receipt is over.
+          if(active > 0 && checked.receipt.count <= active) {
+            const {state:_state,since:_since,reason:_reason,skipped:_skipped,...seen}:SavedPreflight=checked.previous.preflight ?? {}
+            await atomic(cursor,{next:future,...(seen.fingerprint ? {preflight:seen} : {})});return}
+        } catch (error) {
+          const reason=clip(redactFailure(error instanceof Error ? error.message : 'Unknown error'),500)
+          console.error('Schedule preflight unavailable',s.id,reason)
           // An update or broker rebind holds admission and recreates the broker the
           // preflight was asking: keep this occurrence due so a later tick retries it.
           if(await stat(join(this.controlDir,'upgrade-pause.json')).then(()=>true,()=>false))return;const prior=await readFile(cursor,'utf8').then(v=>JSON.parse(v)).catch(e=>{if(e.code==='ENOENT')return {};throw e})
           // A transient failure (broker or plugin down, timeout) keeps this occurrence due for a
           // few minutes, looking again each minute; past that, or once a newer one is due, it is skipped.
-          const unavailable={...prior.preflight,state:'unavailable',observedAt:new Date().toISOString()},retryAt=now+60000
-          await atomic(cursor,retryAt<next!+300000&&(nextOccurrence(s.trigger,next!)??Infinity)>retryAt?{next,retryAt,preflight:unavailable}:{next:future,preflight:unavailable});return}
+          const saved:SavedPreflight=prior.preflight ?? {},observedAt=new Date().toISOString(),retryAt=now+60000
+          const retry=retryAt<next+300000&&(nextOccurrence(s.trigger,next)??Infinity)>retryAt
+          const failure:PreflightFailure={state:'unavailable',observedAt,since:saved.since ?? observedAt,reason,skipped:(saved.skipped ?? 0)+(retry ? 0 : 1)}
+          await atomic(cursor,{...(retry ? {next,retryAt} : {next:future}),preflight:{...saved,...failure}});return}
       }
       // An edit or another dispatcher holds this task; a later tick retries.
       const release = await this.lock(s.id, false)

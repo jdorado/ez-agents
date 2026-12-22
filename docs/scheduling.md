@@ -539,7 +539,7 @@ keeps its execution state visible. Finished enabled one-time tasks and enabled
 revisions stopped for review are hidden. Each list entry shows the
 frequency with the cron timezone, the saved primary and fallback setups in order
 (CLI, login profile, model and effort), next occurrence in UTC (or queued/running state),
-the last result (a failed run adds its redacted reason, first line, up to 200 characters)
+the last result (a failed run adds its redacted reason, first line, up to 200 characters), a [failing preflight](work-preflight.md) with its reason and start,
 and the first sentence of its saved invocation prompt, limited to 140 characters.
 `/tasks N` shows one task with the next and last run in UTC with time remaining or
 elapsed and the full saved instructions. This is a read-only view; history remains

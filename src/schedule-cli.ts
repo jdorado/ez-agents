@@ -109,6 +109,8 @@ An overlapping task is usually busy, so edit it with --stage. --overlap applies 
 due and starts on the first tick after that turn ends, so nothing is skipped. Manual trigger does not wait.
 --no-defer-while-foreground turns it off; edit keeps the saved choice otherwise.
 show reports preflightReceipt; with on:"changed" a run starts only when the fingerprint differs from the last observation, and runId names the run that took the current fingerprint (absent = no run has taken it).
+While its check fails, preflightReceipt has state "unavailable" with the reason, since (first failure in a row) and skipped (occurrences given up on);
+its fingerprint and runId stay those of the last check that worked. A successful check clears all of it. list, Telegram /status and /tasks show it once skipped is above 0.
 Pause/remove affect future work; cancel stops a particular run.
 Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/weekday OR semantics.`);return}
   const config=loadControlConfig()

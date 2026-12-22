@@ -66,6 +66,9 @@ const currentState = (schedule: ScheduledTaskView) =>
   [schedule.runState === 'running' ? '▶ Running' : schedule.runState === 'queued' ? '◌ Queued' : undefined,
     !schedule.enabled ? '⏸ Paused' : undefined].filter(Boolean).join(' · ') || '● Active'
 
+const preflightFailure = (schedule: ScheduledTaskView, max: number) => schedule.preflightFailure &&
+  `✕ Failing since ${time(schedule.preflightFailure.since)} · ${schedule.preflightFailure.skipped} skipped · ${clip(schedule.preflightFailure.reason, max)}`
+
 const lastStatus = (schedule: ScheduledTaskView) =>
   schedule.lastRun?.status === 'completed' ? '✓ Completed' : schedule.lastRun?.status === 'failed' ? '✕ Failed' : '⊘ Cancelled'
 
@@ -103,7 +106,7 @@ export const scheduledTasksText = (schedules: ScheduledTaskView[], owner: Owner)
   const messages: string[] = []
   let current = [`📅 Scheduled tasks · ${owned.length - paused} active · ${paused} paused`, 'Next/last times UTC. Use /tasks 1 for task details.']
   for (const [index, schedule] of owned.entries()) {
-    const block = `${index + 1} · ${schedule.name}\n  ${currentState(schedule)}\n  Schedule · ${frequency(schedule)}\n  Next · ${schedule.nextAt === null ? '—' : time(schedule.nextAt)}\n  Last · ${lastRun(schedule)}\n  Execution · ${engineLabel(schedule)}\n  ${preview(schedule)}`
+    const block = `${index + 1} · ${schedule.name}\n  ${currentState(schedule)}\n  Schedule · ${frequency(schedule)}\n  Next · ${schedule.nextAt === null ? '—' : time(schedule.nextAt)}\n  Last · ${lastRun(schedule)}${schedule.preflightFailure ? `\n  Preflight · ${preflightFailure(schedule, 200)}` : ''}\n  Execution · ${engineLabel(schedule)}\n  ${preview(schedule)}`
     if (current.length && [...current, block].join('\n\n').length > MESSAGE_LIMIT) { messages.push(current.join('\n\n')); current = [] }
     current.push(block)
   }
@@ -122,6 +125,7 @@ export const scheduledTaskDetailText = (schedule: ScheduledTaskView, number: num
   const facts: [string, string][] = [
     ['Schedule', frequency(schedule)], ['Next', next], ['Last', last],
     ...(schedule.lastRun?.status === 'failed' && schedule.lastRun.reason ? [['Reason', clip(schedule.lastRun.reason, 120)] as [string, string]] : []),
+    ...(schedule.preflightFailure ? [['Preflight', preflightFailure(schedule, 500)!] as [string, string]] : []),
     ['Engine', primary],
   ]
   const block = [...facts.map(([key, value]) => `${key.padEnd(10)}${value}`), ...fallbacks.map(value => `${''.padEnd(10)}→ ${value}`)].join('\n')
