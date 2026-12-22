@@ -253,7 +253,7 @@ test('concurrent registered commands release the registry lock before execution,
  assert.deepEqual(finished.slice(2),['stop','third']);
  await f.call('plugins','uninstall','sample');
 });
-test('a plugin call silences host Compose v2 progress and warnings, and leaves the isolated Compose v1 argv alone',async t=>{
+test('a plugin call keeps Compose progress and warnings out of the plugin stderr, on the host and in the isolated broker',async t=>{
  const f=await fixture(t),p=await snapshot(f.source);await init(f.home,f.workspace);await f.call('plugins','install','sample','--source',f.source,'--revision',p.revision);
  const saved=process.env.EZ_DOCKER_COMPOSE;t.after(()=>{if(saved===undefined)delete process.env.EZ_DOCKER_COMPOSE;else process.env.EZ_DOCKER_COMPOSE=saved;});
  const home=await fs.realpath(f.home);delete process.env.EZ_DOCKER_COMPOSE;
@@ -261,7 +261,7 @@ test('a plugin call silences host Compose v2 progress and warnings, and leaves t
  assert.deepEqual(host.argv.slice(0,5),['--log-level','error','compose','--progress','quiet']);assert.ok(host.argv.includes('run'));
  process.env.EZ_DOCKER_COMPOSE='standalone';
  const isolated=await prepareCommand(home,'sample',['ping']);
- assert.equal(isolated.argv[0],'compose');assert.equal(isolated.argv.includes('--progress'),false);assert.equal(isolated.argv.includes('--log-level'),false);
+ assert.deepEqual(isolated.argv.slice(0,3),['compose','--progress','quiet']);assert.equal(isolated.argv.includes('--log-level'),false);
 });
 test('unconfirmed direct-command cancellation retains its lifecycle lease',async t=>{
  const f=await fixture(t),p=await snapshot(f.source);await init(f.home,f.workspace);await f.call('plugins','install','sample','--source',f.source,'--revision',p.revision);
@@ -368,7 +368,7 @@ test('registry corruption, active writer lock and alias collision fail closed',a
 test('Compose resources are namespaced, private, and restricted to owning workspace',async t=>{
  const f=await fixture(t),p=await snapshot(f.source);
  const c=await compose({workspace:f.workspace},{source:f.source,project:'ezp-synthetic',revision:p.revision,deployment:p.deployment});
- assert.equal(c.version,'3.8');assert.equal(c.name,undefined);assert.equal(c.services.sample.ports,undefined);assert.equal(c.services.sample.privileged,undefined);assert.equal(c.services.sample.volumes[1].read_only,true);assert.deepEqual(c.services.sample.cap_drop,['ALL']);
+ assert.equal(c.version,undefined);assert.equal(c.name,undefined);assert.equal(c.services.sample.ports,undefined);assert.equal(c.services.sample.privileged,undefined);assert.equal(c.services.sample.volumes[1].read_only,true);assert.deepEqual(c.services.sample.cap_drop,['ALL']);
 });
 test('a workspace-mounted service gets EZ_AGENT_WORKSPACE with the mount, and others do not',async t=>{
  const f=await fixture(t),p=await snapshot(f.source);
@@ -379,12 +379,12 @@ test('a workspace-mounted service gets EZ_AGENT_WORKSPACE with the mount, and ot
  const d=await compose({workspace:f.workspace},{source:f.source,project:'ezp-synthetic',revision:p.revision,deployment:plain});
  assert.equal(d.services.sample.environment,undefined);assert.equal(d.services.sample.volumes.some(v=>v.type==='bind'),false);
 });
-test('standalone Compose fallback emits a v1-compatible document and keeps project identity in argv',async t=>{
+test('standalone Compose document has no obsolete version and keeps project identity in argv',async t=>{
  const f=await fixture(t),p=await snapshot(f.source),previous=process.env.EZ_DOCKER_COMPOSE;
  process.env.EZ_DOCKER_COMPOSE='standalone';
  try {
   const c=await compose({workspace:f.workspace},{source:f.source,project:'ezp-synthetic',revision:p.revision,deployment:p.deployment});
-  assert.equal(c.version,'3.8');assert.equal(c.name,undefined);assert.ok(c.services.sample.build.target);
+  assert.equal(c.version,undefined);assert.equal(c.name,undefined);assert.ok(c.services.sample.build.target);
  } finally {
   if(previous===undefined)delete process.env.EZ_DOCKER_COMPOSE;else process.env.EZ_DOCKER_COMPOSE=previous;
  }
@@ -396,7 +396,7 @@ test('isolated broker host binding validates exact mounts without deployment sym
  process.env.EZ_DOCKER_COMPOSE='standalone';
  try {
   const c=await compose({workspace:await fs.realpath(workspace),hostConfig:await fs.realpath(hostConfig)},{source:p.source,project:'ezp-synthetic',revision:p.revision,manifest:p.manifest,deployment:p.deployment},{},f.home);
-  assert.equal(c.version,'3.8');assert.equal(c.services.sample.volumes[1].source,await fs.realpath(workspace));
+  assert.equal(c.version,undefined);assert.equal(c.services.sample.volumes[1].source,await fs.realpath(workspace));
  } finally {
   if(previous===undefined)delete process.env.EZ_DOCKER_COMPOSE;else process.env.EZ_DOCKER_COMPOSE=previous;
  }
@@ -424,7 +424,7 @@ test('isolated broker allows unbound plugins when another plugin has host bindin
  process.env.EZ_DOCKER_COMPOSE='standalone';
  try {
   const c=await compose(config,record,{},f.home);
-  assert.equal(c.version,'3.8');assert.equal(c.networks,undefined);
+  assert.equal(c.version,undefined);assert.equal(c.networks,undefined);
   await fs.writeFile(hostConfig,JSON.stringify({cli:'codex',isolation:'isolated',agents:[{name:'sample',workspace,controlDir:control,binDir:path.join(f.root,'bin'),toolsHome:f.home,pluginNetworkBindings:{sample:{revisions:[p.revision],bindings:[{service:'sample',network:'sample_default'}]}}}]}));
   const bound=await compose(config,record,{},f.home);
   const [network]=Object.entries(bound.networks).filter(([name])=>name!=='default');
