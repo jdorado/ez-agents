@@ -79,7 +79,7 @@ test('list and show report a schedule that waits for quota',async t=>{
   scheduled:{id:'watch',revision:saved.revision,dueAt:new Date().toISOString(),pairedAt:saved.owner.pairedAt}})
  assert.equal('quotaWait' in await cli('show','watch'),false,'an ordinary queued run is not a quota wait')
  await runs.patch(run.id,{quotaWait:{retryAt:'2026-12-27T06:40:00.000Z'}})
- const waiting={runId:run.id,since:run.createdAt,retryAt:'2026-12-27T06:40:00.000Z'}
+ const waiting={runId:run.id,dueAt:run.scheduled!.dueAt,retryAt:'2026-12-27T06:40:00.000Z'}
  assert.deepEqual((await cli('list'))[0].quotaWait,waiting)
  assert.deepEqual((await cli('show','watch')).quotaWait,waiting)
  assert.equal((await cli('failures')).total,0,'the wait is not a failure')
