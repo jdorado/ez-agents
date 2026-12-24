@@ -126,6 +126,33 @@ test('Antigravity refusal before work advances; later or interrupted errors do n
   assert.deepEqual(attemptFailure(observe(init,result('ERROR',{finished_reason:'interrupted'}))),{category:'uncertain',continues:false})
 })
 
+test('Antigravity 429 on stderr is a quota limit, before or after work',()=>{
+  // Captured from agy 1.5.32 on an exhausted login: exit 3, one error step, no tokens.
+  const init={event:'init',conversation_id:'c',init:{model:'m'}},echo={event:'step_update',step_update:{step_index:0,state:'DONE',step_type:'user_input'}}
+  const refused={event:'step_update',step_update:{step_index:1,state:'DONE',step_type:'error_message'}}
+  const reply={event:'step_update',step_update:{step_index:1,state:'DONE',step_type:'agent_response'}}
+  const result=(finished_reason='error')=>({event:'result',result:{status:'ERROR',response:'',error:'Individual quota reached. Resets in 63h55m1s.',finished_reason}})
+  const stderr=(error_code:unknown,extra:object={})=>'error: Individual quota reached. Resets in 63h55m1s.\nAGY_ERROR: '+JSON.stringify({short_error:'Individual quota reached. Resets in 63h55m1s.',status:'RESOURCE_EXHAUSTED',error_code,code_kind:'http',retryable:true,...extra})
+  const run=(lines:object[],err:string)=>{
+    const observer=startupObserver()
+    // stderr and stdout arrive independently, in pieces, and stderr may end without a newline.
+    for(const piece of err.match(/[^]{1,40}/g)??[])observer.diagnostic(piece)
+    for(const event of lines)observer.write(JSON.stringify(event)+'\n')
+    return observer.result()
+  }
+  const blocked=run([init,echo,refused,result()],stderr(429))
+  assert.deepEqual([blocked.workBegan,blocked.rejection],[false,{category:'quota'}])
+  assert.deepEqual(attemptFailure(blocked),{category:'quota',continues:true})
+  assert.deepEqual(attemptFailure(run([init,echo,reply,refused,result()],stderr(429))),{category:'quota-after-work-began',continues:true})
+  // Only a typed HTTP status on the run's own terminal failure counts.
+  assert.equal(attemptFailure(run([init,echo,refused,result()],stderr(403))).continues,false)
+  assert.deepEqual(run([init,echo,refused,result()],stderr('429')).rejection,{category:'provider-rejected'})
+  assert.deepEqual(run([init,echo,refused,result()],stderr(429,{code_kind:'grpc'})).rejection,{category:'provider-rejected'})
+  assert.deepEqual(run([init,echo,refused,result()],'error: 429 quota reached').rejection,{category:'provider-rejected'})
+  assert.equal(run([init,echo,reply,{event:'result',result:{status:'SUCCESS'}}],stderr(429)).rejection,undefined,'a run that recovered is not blocked')
+  assert.equal(run([init,echo,refused,result('interrupted')],stderr(429)).rejection,undefined)
+})
+
 test('Claude keep_alive heartbeats are not work',()=>{
   const state=observe({type:'system',subtype:'api_retry',error_status:429},{type:'keep_alive'},{type:'result',subtype:'success',is_error:true,result:'x'})
   assert.equal(state.workBegan,false)

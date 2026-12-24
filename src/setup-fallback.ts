@@ -238,6 +238,7 @@ export const nativeErrorObserver = () => {
 
 export const startupObserver = () => {
   let buffer = '', workBegan = false, rejection: StartupRejection | undefined, weekResetAt: string | undefined
+  let diagnostics = '', agyFailed = false, agyStatus: unknown
   let terminal: NativeTerminal | undefined
   const week = (at: string | undefined) => { if (at) weekResetAt = at }
   const reject = (value: StartupRejection) => { if (rejection?.category !== 'access-denied') rejection = value }
@@ -274,12 +275,14 @@ export const startupObserver = () => {
     }
     if (event?.type === 'thread.started' || event?.type === 'ez.telemetry' || event?.type === 'ez.steer' || event?.type === 'keep_alive' ||
         (event?.type === 'system' && event.subtype === 'init')) return
-    // Antigravity stream-json: init and the prompt echo are metadata. An error
-    // result before any work is a typed refusal unless it was interrupted or
-    // timed out; agy gives no typed quota or login reason.
-    if (event?.event === 'init' || (event?.event === 'step_update' && event.step_update?.step_type === 'user_input')) return
-    if (event?.event === 'result' && event.result?.status === 'ERROR' && !workBegan) {
-      if (!['interrupted', 'print_timeout'].includes(event.result.finished_reason)) reject({ category: 'provider-rejected' })
+    // Antigravity stream-json: init, the prompt echo and a client error step are
+    // metadata. An error result ends the run unless it was interrupted or timed
+    // out; before any work it is a refusal, and stderr types it (diagnostic).
+    if (event?.event === 'init' || (event?.event === 'step_update' && ['user_input', 'error_message'].includes(event.step_update?.step_type))) return
+    if (event?.event === 'result' && event.result?.status === 'ERROR') {
+      if (['interrupted', 'print_timeout'].includes(event.result.finished_reason)) return
+      agyFailed = true
+      if (!workBegan) reject({ category: 'provider-rejected' })
       return
     }
     if (event?.type === 'rate_limit_event') {
@@ -298,6 +301,16 @@ export const startupObserver = () => {
     if (category) reject({ category: category === 'quota' && rejection?.category === 'credits-required' ? 'credits-required' : category, ...(category === 'quota' && rejection?.resetAt ? { resetAt: rejection.resetAt } : {}) })
     else work()
   }
+  // Antigravity types a failure only on stderr: `AGY_ERROR: {"code_kind":"http",
+  // "error_code":429,...}`. Read the status, never the message beside it; agy
+  // reports a reset time only in that prose, so a quota wait uses spaced checks.
+  const diagnosticLine = (text: string) => {
+    if (!text.startsWith('AGY_ERROR: ')) return
+    try {
+      const error = JSON.parse(text.slice('AGY_ERROR: '.length))
+      if (error?.code_kind === 'http') agyStatus = error.error_code
+    } catch {}
+  }
   return {
     write: (chunk: string) => {
       buffer += chunk
@@ -305,7 +318,19 @@ export const startupObserver = () => {
       buffer = lines.pop() ?? ''
       for (const text of lines) line(text)
     },
-    result: () => { line(buffer); buffer = ''; return { workBegan, rejection, ...(terminal ? { nativeTerminal: terminal } : {}), ...(weekResetAt ? { weekResetAt } : {}) } },
+    diagnostic: (chunk: string) => {
+      diagnostics += chunk
+      const lines = diagnostics.split('\n')
+      diagnostics = lines.pop() ?? ''
+      for (const text of lines) diagnosticLine(text)
+    },
+    result: () => {
+      line(buffer); buffer = ''
+      diagnosticLine(diagnostics); diagnostics = ''
+      const category = agyFailed ? httpRejection(agyStatus) : undefined
+      if (category) reject({ category })
+      return { workBegan, rejection, ...(terminal ? { nativeTerminal: terminal } : {}), ...(weekResetAt ? { weekResetAt } : {}) }
+    },
     accepted: () => workBegan && !rejection,
     summary: () => startupLine({ workBegan, rejection, nativeTerminal: terminal, weekResetAt }),
   }
