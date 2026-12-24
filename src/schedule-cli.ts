@@ -111,6 +111,7 @@ due and starts on the first tick after that turn ends, so nothing is skipped. Ma
 show reports preflightReceipt; with on:"changed" a run starts only when the fingerprint differs from the last observation, and runId names the run that took the current fingerprint (absent = no run has taken it).
 While its check fails, preflightReceipt has state "unavailable" with the reason, since (first failure in a row) and skipped (occurrences given up on);
 its fingerprint and runId stay those of the last check that worked. A successful check clears all of it. list, Telegram /status and /tasks show it once skipped is above 0.
+While an occurrence waits for quota, list and show add quotaWait: its runId, dueAt, and retryAt (the next check; absent = awaiting availability or retry). It has not failed, so failures does not list it.
 Pause/remove affect future work; cancel stops a particular run.
 Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/weekday OR semantics.`);return}
   const config=loadControlConfig()
@@ -155,13 +156,16 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
   const owned=(s:{owner:typeof owner})=>sameOwner(s.owner,owner)
   const ownsFailureRun=(r:RunRecord | null)=>r && ownsRun(owner,r) && (!r.scheduled || r.scheduled.pairedAt===owner.pairedAt)
   const show=async(s:Awaited<ReturnType<Scheduler['get']>>)=>{
-    const held=(await runs.listBestEffort()).filter(r=>holdsSchedule(s,r))
+    const ledger=await runs.listBestEffort(), held=ledger.filter(r=>holdsSchedule(s,r))
+    // A run waiting for quota has not failed, so failures never lists it: this is where a stalled schedule shows.
+    const waiting=ledger.find(r=>r.scheduled?.id===s.id && r.scheduled.pairedAt===s.owner.pairedAt && r.status==='queued' && r.quotaWait)
     const interruptedRunIds=held.filter(r=>r.interrupted).map(r=>r.id)
     const failedReviewRunIds=held.filter(r=>!r.interrupted).map(r=>r.id)
     const next=s.enabled && !held.length ? await scheduler.pendingOccurrence(s) : null
     const [preset, ...fallbacks] = s.execution ? scheduledSetups(s.execution) : []
     const execution = s.execution && { sessionId: s.execution.sessionId, preset, ...(fallbacks.length ? { fallbacks } : {}) }
     return {...s,execution,executionType:executionType(s),preflightReceipt:await scheduler.preflightReceipt(s),interruptedRunIds,failedReviewRunIds,nextEligibleAt:next===null ? null : new Date(next).toISOString(),
+      ...(waiting ? {quotaWait:{runId:waiting.id,dueAt:waiting.scheduled!.dueAt,...waiting.quotaWait}} : {}),
       ...(held.length ? {recovery:'Inspect the failed run and explicitly edit this schedule to resume; pause/resume does not clear the stop.'} : {})}
   }
   const scripts=new Scripts(config.controlDir)

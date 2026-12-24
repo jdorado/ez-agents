@@ -68,6 +68,25 @@ test('public scheduler CLI saves literal text, reads back, edits, pauses, and re
  await assert.rejects(exec(process.execPath,[bin,'list'],{env}),/owner-authorized/)
 })
 
+test('list and show report a schedule that waits for quota',async t=>{
+ const dir=await mkdtemp(join(tmpdir(),'ez-schedule-quota-'));t.after(()=>rm(dir,{recursive:true,force:true}))
+ const ledger=await serveTestLedger(dir);t.after(()=>ledger.stop())
+ const control=new ControlStore(dir,1000);await control.requestPairing(101,101);await control.approveOwner(101)
+ const env={...process.env,EZ_CONTROL_DIR:dir,EZ_RUN_ID:''}
+ const cli=async(...args:string[])=>JSON.parse((await exec(process.execPath,[bin,...args],{env})).stdout)
+ const saved=await cli('create','watch','--model','gpt-6-astra','--text','Watch','--every-seconds','3600')
+ const runs=new RunStore(dir),run=await runs.create({chatId:101,telegramUserId:101,texts:['Watch'],
+  scheduled:{id:'watch',revision:saved.revision,dueAt:new Date().toISOString(),pairedAt:saved.owner.pairedAt}})
+ assert.equal('quotaWait' in await cli('show','watch'),false,'an ordinary queued run is not a quota wait')
+ await runs.patch(run.id,{quotaWait:{retryAt:'2026-12-27T06:40:00.000Z'}})
+ const waiting={runId:run.id,dueAt:run.scheduled!.dueAt,retryAt:'2026-12-27T06:40:00.000Z'}
+ assert.deepEqual((await cli('list'))[0].quotaWait,waiting)
+ assert.deepEqual((await cli('show','watch')).quotaWait,waiting)
+ assert.equal((await cli('failures')).total,0,'the wait is not a failure')
+ await runs.patch(run.id,{status:'completed',quotaWait:undefined})
+ assert.equal('quotaWait' in await cli('show','watch'),false)
+})
+
 test('edit keeps a paused agent or script schedule paused and an enabled one enabled',async t=>{
  const dir=await mkdtemp(join(tmpdir(),'ez-schedule-edit-'));t.after(()=>rm(dir,{recursive:true,force:true}))
  const ledger=await serveTestLedger(dir);t.after(()=>ledger.stop())

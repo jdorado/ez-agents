@@ -229,7 +229,8 @@ explicit retry. Other unavailable setups still fail with `setups-unavailable`.
 Waiting consumes no native process or scheduled execution slot. The scheduler
 keeps one pending occurrence per task, so repeated ticks do not accumulate copies.
 Waiting occurrences share one probe per login until native work is accepted.
-`/status` and the queued/running-work view show waiting and the next check.
+`/status`, the queued/running-work view and `quotaWait` in `ezenciel-agents-schedule list` and `show` report
+waiting and the next check. A waiting run has not failed: `failures` and an `unreviewed-failures` condition do not see it.
 
 After adding credits or manually resetting a provider limit, use either:
 
