@@ -164,10 +164,13 @@ schedule removal, a policy or unknown error, an interrupted transport, or any
 other failure after work began. Evidence comes from structured events only: Codex
 native-session `codexErrorInfo` and Claude `stream-json` error fields (scheduled
 Claude runs use `--output-format stream-json`; the host forwards only a compact
-startup and typed terminal-outcome summary). Other engines advance only when their CLI is unavailable.
+startup and typed terminal-outcome summary). Antigravity evidence is its
+`stream-json` error result plus the HTTP status in its `AGY_ERROR` stderr line; it
+reports no typed reset, so its quota waits use the spaced checks below. Other
+engines advance only when their CLI is unavailable.
 
-After work begins, only a typed Codex or Claude usage limit, or a Claude
-credits-required rejection, permits continuation. The run must have ended on
+After work begins, only a typed Codex, Claude or Antigravity usage limit, or a
+Claude credits-required rejection, permits continuation. The run must have ended on
 that rejection, with no subsequent model, tool or hook activity. A native session cannot be resumed
 under another login's configuration home, so the next eligible setup starts a fresh
 session with the saved prompt plus one factual line naming the run, the stopped

@@ -531,6 +531,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
         child.once('close', () => clearTimeout(scriptTimer))
         child.stderr?.setEncoding('utf8').on('data', (chunk: string) => {
           errorTail = (errorTail + chunk).slice(-16384)
+          startup?.diagnostic(chunk)
           if (script) outputTail = (outputTail + chunk).slice(-16384)
           if (chunk.includes('Host CLI executor is offline')) failureReason = 'host-executor-offline'
           if (chunk.includes('Host executor client interrupted by')) {
