@@ -3,7 +3,7 @@
 ## 0.108.0
 
 - A scheduled Antigravity (`agy`) run refused for quota now waits for quota, as Claude and Codex runs already do. agy reports the refusal inside its stream and types it only on stderr (`AGY_ERROR` with HTTP 429), so Ez took it for work that had already begun: the run failed at once, no fallback setup was tried, and the schedule failed again on every occurrence until the quota returned (one agent's schedule recorded 118 such failures). The run now moves to the next fallback setup, or stays queued and resumes by itself. A chat run tries its fallbacks too, and fails when they run out. Only the typed code is read, never the error's wording. The wait covers the whole `agy` login, so a schedule on another agy model waits too. An agy 401 or 5xx before any work now also tries the next fallback setup.
-- `ezenciel-agents-schedule list` and `show` report a quota wait as `quotaWait`, with the run, when it was due and the next check. A waiting run has not failed, so `failures` never listed it and a stalled schedule looked healthy to an agent that audits schedules through the CLI; only `/status` and `/tasks` showed it.
+- `ezenciel-agents-schedule list` and `show` report a quota wait as `quotaWait`, with the run, when it was due and the next check. A waiting run has not failed, so `failures` never listed it, and `list` and `show` did not mention the wait: a stalled schedule looked healthy to an agent that audits schedules with those commands.
 
 ## 0.107.0
 
