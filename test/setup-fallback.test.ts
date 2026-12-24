@@ -150,6 +150,7 @@ test('Antigravity 429 on stderr is a quota limit, before or after work',()=>{
   assert.deepEqual(run([init,echo,refused,result()],stderr(429,{code_kind:'grpc'})).rejection,{category:'provider-rejected'})
   assert.deepEqual(run([init,echo,refused,result()],'error: 429 quota reached').rejection,{category:'provider-rejected'})
   assert.equal(run([init,echo,reply,{event:'result',result:{status:'SUCCESS'}}],stderr(429)).rejection,undefined,'a run that recovered is not blocked')
+  assert.equal(attemptFailure(run([init,echo,reply,result()],stderr(429)+'\n'+stderr(13,{code_kind:'grpc'}))).continues,false,'a later error supersedes an earlier 429')
   assert.equal(run([init,echo,refused,result('interrupted')],stderr(429)).rejection,undefined)
 })
 

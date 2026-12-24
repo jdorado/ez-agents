@@ -308,7 +308,7 @@ export const startupObserver = () => {
     if (!text.startsWith('AGY_ERROR: ')) return
     try {
       const error = JSON.parse(text.slice('AGY_ERROR: '.length))
-      if (error?.code_kind === 'http') agyStatus = error.error_code
+      agyStatus = error?.code_kind === 'http' ? error.error_code : undefined // The last line is the one the run ended on.
     } catch {}
   }
   return {
