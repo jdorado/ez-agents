@@ -221,7 +221,8 @@ export const takeRunHandoff = async (controlDir: string, now = Date.now()): Prom
 }
 
 export class RunStore {
-  constructor(private readonly controlDir: string) {}
+  // onSettled sees every run this store moves to a terminal status; it must not throw.
+  constructor(private readonly controlDir: string, private readonly onSettled?: (run: RunRecord) => Promise<void>) {}
 
   async create(input: {
     id?: string
@@ -312,6 +313,7 @@ export class RunStore {
     const next = { ...run, ...(failure ? { failure } : {}), ...change }
     store.set(id, next)
     pruneTerminals(this.controlDir)
+    if (change.status === 'completed' || change.status === 'failed' || change.status === 'cancelled') await this.onSettled?.(next)
     return next
   }
 

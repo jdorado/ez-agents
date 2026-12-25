@@ -81,6 +81,10 @@ export const quotaWait = (candidates: AiPreset[], health: SetupHealth, now = Dat
   const next = Math.min(...times)
   return Number.isFinite(next) ? { retryAt: new Date(next).toISOString() } : {}
 }
+export const quotaWaitNotice = (scheduled: { id: string; dueAt: string }, waiting: QuotaWait): string => {
+  const utc = (at: string) => `${at.slice(0, 16).replace('T', ' ')} UTC`
+  return `Scheduled task ${scheduled.id} is waiting, not done: every AI setup it can use is out of quota. It was due ${utc(scheduled.dueAt)}. ${waiting.retryAt ? `It continues by itself when quota returns, unless a restart or update comes first; next check ${utc(waiting.retryAt)}.` : 'Send /retry_quota once quota or credits are back; a restart or update drops it.'}`
+}
 export const quotaCategory = (category?: string): boolean =>
   ['quota', 'quota-after-work-began', 'credits-required', 'credits-required-after-work-began', 'same-quota-scope'].includes(category ?? '')
 export const validSetupHealth = (value: unknown): value is SetupHealth => Boolean(value && typeof value === 'object' && !Array.isArray(value) &&
