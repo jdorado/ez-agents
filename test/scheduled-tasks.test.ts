@@ -199,3 +199,26 @@ test('a long list is split between task blocks, never inside one', async t => {
   assert.equal(blocks.length,40)
   for(const block of blocks) assert.equal(block.split('\n').length,7)
 })
+
+test('the last outcome of a schedule survives a relay restart', async t => {
+  const dir = await mkdtemp(join(tmpdir(),'ez-last-run-'))
+  t.after(()=>rm(dir,{recursive:true,force:true}))
+  const scheduler = new Scheduler(dir), runs = new RunStore(dir, run => scheduler.recordLastRun(run))
+  const s = await scheduler.save({id:'watch',name:'Watch',text:'/goal Watch.',owner,execution,enabled:true,trigger:{cron:'0 * * * *',timezone:'UTC',start:'2026-12-01T00:00:00.000Z'}})
+  const settle = async (id: string, pairedAt: string, endedAt: string, error?: string) => {
+    await runs.create({id,ownerId:'telegram:101:101',ownerEpoch:owner.pairedAt,chatId:101,telegramUserId:101,texts:['secret prompt'],
+      scheduled:{id:s.id,revision:s.revision,dueAt:endedAt,pairedAt}})
+    await runs.patch(id,{status:error ? 'failed' : 'completed',endedAt,...(error ? {failure:{error} as never} : {})})
+  }
+  await settle('first',owner.pairedAt,'2026-12-24T16:02:00.000Z')
+  await settle('second',owner.pairedAt,'2026-12-24T18:02:00.000Z','quota refused\nsecond line')
+  await settle('late-old',owner.pairedAt,'2026-12-24T17:00:00.000Z')
+  await settle('foreign','2026-01-01T00:00:00.000Z','2026-12-24T19:00:00.000Z')
+  // An empty ledger is what a restarted relay holds.
+  const expected = {runId:'second',status:'failed',at:'2026-12-24T18:02:00.000Z',currentRevision:true,reason:'quota refused'}
+  assert.deepEqual(await new Scheduler(dir).lastRun(s,[]),expected)
+  assert.deepEqual((await new Scheduler(dir).listTasksReadOnly([]))[0].lastRun,expected)
+  assert.doesNotMatch(await readFile(join(dir,'schedules','watch.last-run'),'utf8'),/secret prompt|second line/)
+  await scheduler.remove('watch')
+  assert.deepEqual(await readdir(join(dir,'schedules')).then(names=>names.filter(n=>n.startsWith('watch.last'))),[])
+})

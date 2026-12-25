@@ -112,6 +112,7 @@ show reports preflightReceipt; with on:"changed" a run starts only when the fing
 While its check fails, preflightReceipt has state "unavailable" with the reason, since (first failure in a row) and skipped (occurrences given up on);
 its fingerprint and runId stay those of the last check that worked. A successful check clears all of it. list, Telegram /status and /tasks show it once skipped is above 0.
 While an occurrence waits for quota, list and show add quotaWait: its runId, dueAt, and retryAt (the next check; absent = awaiting availability or retry). It has not failed, so failures does not list it.
+list and show add lastRun, how the newest settled run ended: runId, status, at, currentRevision, and the first line of a failure as reason. It survives a relay restart; run history does not.
 Pause/remove affect future work; cancel stops a particular run.
 Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/weekday OR semantics.`);return}
   const config=loadControlConfig()
@@ -161,10 +162,12 @@ Cron uses numeric five-field syntax, lists/ranges/steps, and traditional day/wee
     const waiting=ledger.find(r=>r.scheduled?.id===s.id && r.scheduled.pairedAt===s.owner.pairedAt && r.status==='queued' && r.quotaWait)
     const interruptedRunIds=held.filter(r=>r.interrupted).map(r=>r.id)
     const failedReviewRunIds=held.filter(r=>!r.interrupted).map(r=>r.id)
+    const lastRun=await scheduler.lastRun(s,ledger)
     const next=s.enabled && !held.length ? await scheduler.pendingOccurrence(s) : null
     const [preset, ...fallbacks] = s.execution ? scheduledSetups(s.execution) : []
     const execution = s.execution && { sessionId: s.execution.sessionId, preset, ...(fallbacks.length ? { fallbacks } : {}) }
     return {...s,execution,executionType:executionType(s),preflightReceipt:await scheduler.preflightReceipt(s),interruptedRunIds,failedReviewRunIds,nextEligibleAt:next===null ? null : new Date(next).toISOString(),
+      ...(lastRun ? {lastRun} : {}),
       ...(waiting ? {quotaWait:{runId:waiting.id,dueAt:waiting.scheduled!.dueAt,...waiting.quotaWait}} : {}),
       ...(held.length ? {recovery:'Inspect the failed run and explicitly edit this schedule to resume; pause/resume does not clear the stop.'} : {})}
   }

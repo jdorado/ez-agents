@@ -801,12 +801,16 @@ test('a single saved Codex setup waits for its reported reset and completes with
     await until(async()=>Boolean((await f.runs.get(f.run.id))?.quotaWait))
     assert.equal((await f.runs.get(f.run.id))!.quotaWait!.retryAt,resetAt)
     await f.relay.drainSources();assert.equal(f.launches.length,1)
+    const notices=()=>f.sent.filter(text=>text.includes('is waiting, not done'))
+    await until(async()=>notices().length===1)
+    assert.match(notices()[0],/^Scheduled task daily is waiting, not done: .* out of quota\. It was due .* UTC\. .*next check .* UTC\.$/)
     await new Promise(resolve=>setTimeout(resolve,Math.max(0,Date.parse(resetAt)-Date.now()+10)))
     await f.relay.drainSources()
     assert.equal((await f.done()).status,'completed')
     assert.equal(f.launches.length,2)
     assert.equal((await f.runs.list()).filter(r=>r.scheduled?.id==='daily').length,1)
     assert.equal((await f.runs.get(f.run.id))!.attempts!.length,2)
+    assert.equal(notices().length,1,'one notice for one waiting occurrence')
   } finally { await f.close() }
 })
 

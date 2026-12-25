@@ -31,7 +31,7 @@ import { loadConfig, type Config } from './config.js'
 import { ControlStore, telegramOwner, ownerId, ownerEpoch, type Owner, type SessionState } from './control-state.js'
 import { ApprovalStore } from './approval.js'
 import { CliUnavailableError, startExecutorJob, attachHostJob, steerJob, terminateJob, opencodeDataHome, claudeConfigHome, usesFileTransport } from './executor.js'
-import { attemptFailure, continuationLine, nativeErrorObserver, nextSetup, quotaScope, quotaWait, quotaCategory, chatCandidates, setupCandidates, startupObserver, usesAccountPool, unavailableSummary, SetupsUnavailableError, type SetupAttempt } from './setup-fallback.js'
+import { attemptFailure, continuationLine, nativeErrorObserver, nextSetup, quotaScope, quotaWait, quotaWaitNotice, type QuotaWait, quotaCategory, chatCandidates, setupCandidates, startupObserver, usesAccountPool, unavailableSummary, SetupsUnavailableError, type SetupAttempt } from './setup-fallback.js'
 import { telemetryObserver } from './run-telemetry.js'
 import { assertScheduledModel } from './model-policy.js'
 import { isHostRunId } from './host-executor-protocol.js'
@@ -64,10 +64,10 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
   const bot = telegramEnabled ? new Bot(config.telegramBotToken) : null
   const control = new ControlStore(config.controlDir, config.pairingTtlMs)
   const approvals = new ApprovalStore(config.controlDir)
-  const runs = new RunStore(config.controlDir)
+  const scheduler = new Scheduler(config.controlDir)
+  const runs = new RunStore(config.controlDir, run => scheduler.recordLastRun(run).catch(error => console.error('Schedule last run not saved', run.id, safeError(error))))
   const inbox = new InboxStore(config.controlDir)
   const sources = new EventSources(config.controlDir)
-  const scheduler = new Scheduler(config.controlDir)
   const background = new Map<string, ChildProcess>()
   const completions = new Set<Promise<void>>()
   const speechOptions = { geminiApiKey: config.geminiApiKey, openrouterApiKey: config.openrouterApiKey, speechProvider: config.speechProvider, speechModel: config.speechModel }
@@ -325,7 +325,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
       }
       if (run.scheduled && !run.script) {
         const waiting = quotaWait(await setupCandidates(config.controlDir, run.execution!), await setupAvailability(owner, run.id))
-        if (waiting) { await runs.patch(run.id, { quotaWait: waiting }); return }
+        if (waiting) { await waitForQuota(run, waiting); return }
       }
       await watchRun(run, texts, owner)
     })
@@ -338,6 +338,15 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
     const base = join(config.controlDir, 'host-executor', id)
     const exists = (suffix: string) => stat(base + suffix).then(() => true, e => { if (e.code === 'ENOENT') return false; throw e })
     if (await exists('.request.json') || await exists('.running.json')) await writeFile(base + '.cancel', '', { mode: 0o600 })
+  }
+
+  // A waiting occurrence has not failed, so nothing else tells the owner it did not run on time.
+  // One message when the wait begins; later checks of the same occurrence stay quiet.
+  const waitForQuota = async (run: RunRecord, waiting: QuotaWait): Promise<void> => {
+    const first = !(await runs.get(run.id))?.quotaWait
+    await runs.patch(run.id, { status: 'queued', quotaWait: waiting, pid: undefined })
+    if (first && bot && !run.application && !run.delivery && run.chatId !== undefined)
+      await sendChat(run.chatId, quotaWaitNotice(run.scheduled!, waiting)).catch(error => console.error('Quota wait notice not sent', run.id, safeError(error)))
   }
 
   // First launches, adopted host sessions and fallback launches share one watcher.
@@ -358,7 +367,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
         if (owner && ownsRun(owner, run) && await scheduler.current(run, owner) && !await scheduler.cancelled(run.id)) {
           const waiting = quotaWait(await setupCandidates(config.controlDir, run.execution), await setupAvailability(owner, run.id))
           if (waiting) {
-            await runs.patch(run.id, { status: 'queued', quotaWait: waiting, pid: undefined })
+            await waitForQuota(run, waiting)
             return
           }
         }

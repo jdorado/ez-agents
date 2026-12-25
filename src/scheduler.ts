@@ -36,11 +36,19 @@ export type Schedule = {
   continuingRunIds?: string[]
 }
 export type ScheduledRunSummary = {
+  runId: string
   status: 'completed' | 'failed' | 'cancelled'
   at: string
   currentRevision: boolean
   // First line of the already-redacted failure evidence.
   reason?: string
+}
+type SavedLastRun = Omit<ScheduledRunSummary,'currentRevision'> & { revision: string; pairedAt: string }
+type SettledRun = RunRecord & { status: ScheduledRunSummary['status'] }
+const settled = (r: RunRecord): r is SettledRun => r.status === 'completed' || r.status === 'failed' || r.status === 'cancelled'
+const runSummary = (r: SettledRun) => {
+  const reason = r.status === 'failed' ? r.failure?.error.split('\n')[0].slice(0,200) : undefined
+  return {runId:r.id,status:r.status,at:r.endedAt ?? r.startedAt ?? r.createdAt,...(reason ? {reason} : {})}
 }
 export type ScheduledTaskView = Schedule & { nextAt: number | null; runState?: 'queued' | 'running'; quotaWait?: QuotaWait; lastRun?: ScheduledRunSummary; scriptRevision?: string; preflightFailure?: ReturnType<typeof persistentFailure> }
 export type ScheduledOrigin = { id: string; revision: string; dueAt: string; pairedAt: string; originRunId?: string }
@@ -146,27 +154,47 @@ export class Scheduler {
       return nextOccurrence(s.trigger,-1)
     }
   }
+  // Run records live in relay memory, so a restart forgets how each schedule last ended.
+  // One small file per schedule keeps the newest outcome; it holds no output or prompt.
+  private lastRunFile(id: string) { return join(this.dir,`${assertId(id)}.last-run`) }
+  async recordLastRun(run: RunRecord): Promise<void> {
+    if (!run.scheduled || !settled(run)) return
+    const s = await this.get(run.scheduled.id).catch(() => undefined)
+    if (!s || run.scheduled.pairedAt !== s.owner.pairedAt) return
+    const { id, revision, pairedAt } = run.scheduled, summary = runSummary(run)
+    const saved = await this.savedLastRun(id)
+    if (saved && saved.at > summary.at) return
+    await atomic(this.lastRunFile(id),{...summary,revision,pairedAt})
+  }
+  private async savedLastRun(id: string): Promise<SavedLastRun | undefined> {
+    try { return JSON.parse(await readFile(this.lastRunFile(id),'utf8')) }
+    catch (error) {
+      if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Unreadable schedule last run',id)
+      return undefined
+    }
+  }
+  async lastRun(s: Schedule, runs: RunRecord[]): Promise<ScheduledRunSummary | undefined> {
+    const newest = runs.filter(r => r.scheduled?.id === s.id && r.scheduled.pairedAt === s.owner.pairedAt && ownsRun(s.owner,r))
+      .filter(settled).map(r => ({...runSummary(r),revision:r.scheduled!.revision}))
+      .sort((a,b) => b.at.localeCompare(a.at))[0]
+    const saved = newest ? undefined : await this.savedLastRun(s.id)
+    const last = newest ?? (saved?.pairedAt === s.owner.pairedAt ? saved : undefined)
+    return last && {runId:last.runId,status:last.status,at:last.at,currentRevision:last.revision===s.revision,...(last.reason ? {reason:last.reason} : {})}
+  }
   async listTasksReadOnly(runs: RunRecord[]): Promise<ScheduledTaskView[]> {
     const active: ScheduledTaskView[] = []
     for (const s of await this.listReadOnly()) {
       const current = runs.filter(r => occurrenceOf(s,r) && ownsRun(s.owner,r))
-      const history = runs.filter(r => r.scheduled?.id === s.id && r.scheduled.pairedAt === s.owner.pairedAt && ownsRun(s.owner,r))
-        .filter((r): r is RunRecord & { status: ScheduledRunSummary['status'] } =>
-          r.status === 'completed' || r.status === 'failed' || r.status === 'cancelled')
-        .sort((a,b) => (b.endedAt ?? b.startedAt ?? b.createdAt).localeCompare(a.endedAt ?? a.startedAt ?? a.createdAt))
-      const last = history[0]
       const runState = current.some(r => r.status === 'running') ? 'running' : current.some(r => r.status === 'queued') ? 'queued' : undefined
       if (s.enabled && !runState && current.some(r => holdsSchedule(s,r))) continue
       try {
         const nextAt = s.enabled ? await this.pendingOccurrence(s) : null
         const scriptRevision = s.script ? await new Scripts(this.controlDir).get(s.script.id).then(r => r.revision, () => undefined) : undefined
         const quotaWait = current.find(r => r.status === 'queued' && r.quotaWait)?.quotaWait
-        const reason = last?.status === 'failed' ? last.failure?.error.split('\n')[0].slice(0,200) : undefined
+        const lastRun = await this.lastRun(s,runs)
         const preflightFailure = s.enabled && s.preflight ? persistentFailure(await this.preflightReceipt(s)) : undefined
         // A one-time task whose only occurrence was skipped has no next one, and still never ran.
-        if (!s.enabled || runState || nextAt !== null || preflightFailure) active.push({...s,nextAt,runState,...(preflightFailure ? {preflightFailure} : {}),...(quotaWait ? {quotaWait} : {}),...(scriptRevision ? {scriptRevision} : {}),...(last ? {
-          lastRun: {status:last.status,at:last.endedAt ?? last.startedAt ?? last.createdAt,currentRevision:last.scheduled!.revision===s.revision,...(reason ? {reason} : {})},
-        } : {})})
+        if (!s.enabled || runState || nextAt !== null || preflightFailure) active.push({...s,nextAt,runState,...(preflightFailure ? {preflightFailure} : {}),...(quotaWait ? {quotaWait} : {}),...(scriptRevision ? {scriptRevision} : {}),...(lastRun ? {lastRun} : {})})
       }
       catch { console.error('Unreadable schedule cursor',s.id) }
     }
@@ -257,7 +285,7 @@ export class Scheduler {
       return {...s,enabled}
     })
   }
-  async remove(id: string) { await this.locked(id, () => rm(join(this.dir,assertId(id)+'.json'))) }
+  async remove(id: string) { await this.locked(id, () => rm(join(this.dir,assertId(id)+'.json')).then(() => rm(this.lastRunFile(id),{force:true}))) }
   async current(run: RunRecord, owner: Schedule['owner']): Promise<boolean> {
     if (!run.scheduled) return false
     try {

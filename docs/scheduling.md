@@ -431,7 +431,9 @@ adopts them without relaunching (see [Docker runtime](docker-runtime.md)). A
 request the host had not yet claimed when the relay stopped is failed by the host
 without starting. Run and delivery records are otherwise relay memory: a process
 restart drops in-flight runs and queued deliveries by design, so the next
-eligible occurrence dispatches normally and nothing is replayed from disk. Status labels failed runs as history and shows recent reasons; new failures retain their exit code or interruption cause. Typing indicators stop after 30 seconds even when work continues. A failed run that cannot prove whether an external side effect happened stays visible until the agent inspects the evidence and explicitly edits the schedule. Inspect the task's files, native session and delivery
+eligible occurrence dispatches normally and nothing is replayed from disk. How each schedule's
+newest settled run ended (run ID, status, time, first line of a failure) is kept in
+`schedules/<id>.last-run`, so `list`, `show`, `/tasks` and `lastRun` still answer after a restart. Status labels failed runs as history and shows recent reasons; new failures retain their exit code or interruption cause. Typing indicators stop after 30 seconds even when work continues. A failed run that cannot prove whether an external side effect happened stays visible until the agent inspects the evidence and explicitly edits the schedule. Inspect the task's files, native session and delivery
 receipts before deciding whether to resume. A clock cannot reconstruct an
 in-flight process or prove whether an external side effect happened.
 
