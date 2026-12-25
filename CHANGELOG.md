@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.109.0
 
 - How a schedule's last run ended now survives a relay restart. Run records live in relay memory, so every update or restart erased whether the last occurrence completed or failed. The relay keeps the newest outcome per schedule (run ID, status, time, first line of a failure; no prompt or output), and `ezenciel-agents-schedule list` and `show` report it as `lastRun`, as `/tasks` does.
 - The owner gets one Telegram message when a scheduled run starts waiting for quota. A waiting run has not failed, so nothing said that a task due at a fixed time had not run.
