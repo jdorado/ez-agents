@@ -83,7 +83,7 @@ export const quotaWait = (candidates: AiPreset[], health: SetupHealth, now = Dat
 }
 export const quotaWaitNotice = (scheduled: { id: string; dueAt: string }, waiting: QuotaWait): string => {
   const utc = (at: string) => `${at.slice(0, 16).replace('T', ' ')} UTC`
-  return `Scheduled task ${scheduled.id} is waiting, not done: every AI setup it can use is out of quota. It was due ${utc(scheduled.dueAt)}. ${waiting.retryAt ? `It continues by itself when quota returns; next check ${utc(waiting.retryAt)}.` : 'Send /retry_quota once quota or credits are back.'}`
+  return `Scheduled task ${scheduled.id} is waiting, not done: every AI setup it can use is out of quota. It was due ${utc(scheduled.dueAt)}. ${waiting.retryAt ? `It continues by itself when quota returns, unless a restart or update comes first; next check ${utc(waiting.retryAt)}.` : 'Send /retry_quota once quota or credits are back; a restart or update drops it.'}`
 }
 export const quotaCategory = (category?: string): boolean =>
   ['quota', 'quota-after-work-began', 'credits-required', 'credits-required-after-work-began', 'same-quota-scope'].includes(category ?? '')

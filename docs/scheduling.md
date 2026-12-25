@@ -231,6 +231,8 @@ keeps one pending occurrence per task, so repeated ticks do not accumulate copie
 Waiting occurrences share one probe per login until native work is accepted.
 `/status`, the queued/running-work view and `quotaWait` in `ezenciel-agents-schedule list` and `show` report
 waiting and the next check. A waiting run has not failed: `failures` and an `unreviewed-failures` condition do not see it.
+The owner gets one Telegram message per occurrence when recorded quota first blocks it; a run queued
+behind another run's probe, or one that delivers to an application, sends none. A restart drops waiting occurrences.
 
 After adding credits or manually resetting a provider limit, use either:
 

@@ -325,7 +325,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
       }
       if (run.scheduled && !run.script) {
         const waiting = quotaWait(await setupCandidates(config.controlDir, run.execution!), await setupAvailability(owner, run.id))
-        if (waiting) { await waitForQuota(run, waiting); return }
+        if (waiting) { await waitForQuota(run, waiting, owner); return }
       }
       await watchRun(run, texts, owner)
     })
@@ -341,12 +341,16 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
   }
 
   // A waiting occurrence has not failed, so nothing else tells the owner it did not run on time.
-  // One message when the wait begins; later checks of the same occurrence stay quiet.
-  const waitForQuota = async (run: RunRecord, waiting: QuotaWait): Promise<void> => {
-    const first = !(await runs.get(run.id))?.quotaWait
+  // One message per occurrence, and only for recorded quota: a run queued behind another run's probe is not out of quota.
+  // Not awaited: callers can hold the start lock, and a slow Telegram must not stop other launches.
+  const quotaNoticed = new Set<string>()
+  const waitForQuota = async (run: RunRecord, waiting: QuotaWait, owner: Owner): Promise<void> => {
     await runs.patch(run.id, { status: 'queued', quotaWait: waiting, pid: undefined })
-    if (first && bot && !run.application && !run.delivery && run.chatId !== undefined)
-      await sendChat(run.chatId, quotaWaitNotice(run.scheduled!, waiting)).catch(error => console.error('Quota wait notice not sent', run.id, safeError(error)))
+    if (!bot || run.application || run.delivery || run.chatId === undefined || quotaNoticed.has(run.id)) return
+    const recorded = quotaWait(await setupCandidates(config.controlDir, run.execution!), await control.scheduledSetupHealth(owner))
+    if (!recorded) return
+    quotaNoticed.add(run.id)
+    void sendChat(run.chatId, quotaWaitNotice(run.scheduled!, recorded)).catch(error => console.error('Quota wait notice not sent', run.id, safeError(error)))
   }
 
   // First launches, adopted host sessions and fallback launches share one watcher.
@@ -367,7 +371,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
         if (owner && ownsRun(owner, run) && await scheduler.current(run, owner) && !await scheduler.cancelled(run.id)) {
           const waiting = quotaWait(await setupCandidates(config.controlDir, run.execution), await setupAvailability(owner, run.id))
           if (waiting) {
-            await waitForQuota(run, waiting)
+            await waitForQuota(run, waiting, owner)
             return
           }
         }
