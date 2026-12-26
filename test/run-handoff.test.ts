@@ -62,7 +62,11 @@ test('a graceful relay stop hands running host work to the next relay, which rec
   const delivered=await first.enqueueMessage(scheduled.id,'Delivered before replacement')
   await first.claimOutbox(delivered.id)
   await first.markOutboxSent(delivered.id,[17])
+  const settled = await first.create({ chatId: 101, telegramUserId: 101, texts: ['earlier chat'], execution })
+  await first.patch(settled.id, { status: 'completed', endedAt: new Date().toISOString() })
   await before.stop()
+  assert.deepEqual(JSON.parse(await readFile(join(dir, 'run-history.json'), 'utf8')).runs.map((run: { id: string }) => run.id), [settled.id],
+    'a graceful stop saves settled runs; running ones are handed over')
   assert.equal((await stat(join(dir, 'run-handoff.json'))).mode & 0o777, 0o600)
   const handoff = JSON.parse(await readFile(join(dir, 'run-handoff.json'), 'utf8'))
   assert.ok(Date.now() - Date.parse(handoff.writtenAt) < 60_000)
