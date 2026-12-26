@@ -113,14 +113,14 @@ const withEarlier = (earlier: EvidenceRow[], current: EvidenceRow[]): EvidenceRo
     .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
 }
 
-// complete: everything this relay ran has settled. The ledger ends with the process, so a delivery
-// still queued then is never sent, and one being sent has an unknown outcome.
+// complete: everything this relay ran has settled, so a delivery still queued is never sent: the
+// ledger ends with the process. Before that, or while one is being sent, its outcome is unknown.
 export async function saveRunHistory(controlDir: string, complete: boolean): Promise<void> {
   const owner = await readOnlyOwner(controlDir)
   if (!owner) return
   const settled = projectRunEvidence(await new RunStore(controlDir).list(), retainedOutbox(controlDir), owner)
     .filter(run => run.status !== 'queued' && run.status !== 'running')
-    .map(run => ({ ...run, deliveries: run.deliveries.map(item => item.state === 'queued' ? { ...item, state: 'not-sent' as const } : item.state === 'sending' ? { ...item, state: 'unknown' as const } : item) }))
+    .map(run => ({ ...run, deliveries: run.deliveries.map(item => item.state === 'queued' || item.state === 'sending' ? { ...item, state: complete && item.state === 'queued' ? 'not-sent' as const : 'unknown' as const } : item) }))
   const earlier = await readHistory(controlDir, owner), from = retentionBoundary(controlDir).ledgerStartedAt
   const all = withEarlier(earlier.runs, settled), runs = all.slice(-MAX_EARLIER_RUNS)
   const relays = [...earlier.relays.filter(relay => relay.from !== from), { from, to: new Date().toISOString(), complete }].slice(-MAX_EARLIER_RELAYS)

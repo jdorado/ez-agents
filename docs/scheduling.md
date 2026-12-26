@@ -532,7 +532,8 @@ with the interval it covers (`from`, `to`). `complete: false` means its stop was
 short, so runs and deliveries that ended during the stop may be missing. A crash saves
 nothing: any time between those intervals, or between the last `to` and
 `ledgerStartedAt`, may hold runs that were lost, so record that gap with its clocks
-instead of inferring a cause. `droppedSavedRuns` counts saved runs past the limit. A
+instead of inferring a cause. `droppedSavedRuns` counts saved runs past the limit; what the live limits above had already
+dropped before a relay stopped is not counted. A
 saved delivery that was still queued when its relay ended is `not-sent`. A new pairing
 or Telegram link starts with no saved history. The owning agent's saved receipts remain the durable record.
 

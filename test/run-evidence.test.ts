@@ -177,8 +177,12 @@ test('settled runs and their deliveries stay readable after a restart, without p
   assert.equal((await stat(file)).mode & 0o777, 0o600)
   assert.ok(!saved.includes(secret))
   assert.deepEqual(JSON.parse(saved).runs.map((run: { id: string }) => run.id).sort(), ['owner_run', 'still_running'])
-  assert.deepEqual(JSON.parse(saved).runs.find((run: { id: string }) => run.id === 'still_running').deliveries.map((item: { id: string; state: string }) => [item.id, item.state]), [[unsent.id, 'not-sent']],
-    'the ledger ends with the relay, so a queued message is not reported as pending')
+  assert.deepEqual(JSON.parse(saved).runs.find((run: { id: string }) => run.id === 'still_running').deliveries.map((item: { id: string; state: string }) => [item.id, item.state]), [[unsent.id, 'unknown']],
+    'a message queued early in a stop may still be sent')
+  await saveRunHistory(dir, true)
+  assert.equal((JSON.parse(await readFile(file, 'utf8')).runs as { id: string; deliveries: { state: string }[] }[]).find(run => run.id === 'still_running')!.deliveries[0].state, 'not-sent',
+    'once all has settled, the ledger ends and a queued message is never sent')
+  await writeFile(file, saved)
 
   // A second path to the same control state has an empty ledger, as the next relay process would.
   const next = dir + '-next'
@@ -195,6 +199,7 @@ test('settled runs and their deliveries stay readable after a restart, without p
   // The next stop keeps the earlier rows even though its own ledger never had them.
   await saveRunHistory(next, true)
   const later = await runEvidence(next)
+  assert.equal(later.runs.find(run => run.id === 'still_running')!.deliveries[0].state, 'unknown')
   assert.equal(later.runs.length, 2)
   assert.deepEqual(later.coverage.retention.savedRelays.map(relay => relay.complete), [true], 'the same relay saves again when all has settled')
   // Another pairing sees none of it, and damage never blocks the read.
