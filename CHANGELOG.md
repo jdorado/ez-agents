@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.110.0
+
+- Run and delivery evidence now survives an update. Run records live in relay memory and every update restarts the relay, so an audit after an update could not tell whether earlier runs completed or their messages arrived. A relay that stops in order now saves the rows `ezenciel-agents-schedule evidence` shows for its settled runs (at most 2000; no prompt, message or failure text), and later reads include them. Old runs do not re-enter the ledger, so none can hold a schedule. `coverage.retention.historySavedAt` says when they were saved; a crash still loses the runs since the relay started.
+
 ## 0.109.0
 
 - How a schedule's last run ended now survives a relay restart. Run records live in relay memory, so every update or restart erased whether the last occurrence completed or failed. The relay keeps the newest outcome per schedule (run ID, status, time, first line of a failure; no prompt or reply), and `ezenciel-agents-schedule list` and `show` report it as `lastRun`, as `/tasks` does.

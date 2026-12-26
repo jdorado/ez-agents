@@ -514,20 +514,25 @@ The response carries exact `readStartedAt`/`observedAt`, `snapshotSha256`, and
 coverage total/offset/limit/returned/nextOffset. Follow `nextOffset` with the same
 `--expected SNAPSHOT_SHA256`; changed retained evidence fails closed and requires
 a fresh traversal. Each page recomputes the projection; no snapshot store or
-background capture is added. History resets on relay restart and is bounded to
-2000 terminal runs and 2000 terminal outbox items; full historical coverage cannot
-be inferred. Unassociated deliveries and excluded scopes remain unknown.
+background capture is added. Relay memory is bounded to 2000 terminal
+runs and 2000 terminal outbox items. When a relay stops, as every update makes it do,
+it saves these same rows for up to 2000 settled runs in `run-history.json` (no prompt,
+message or failure text), and later reads include them. Only this view reads them: an
+old run never holds a schedule or counts as a new failure. Full historical coverage
+cannot be inferred. Unassociated deliveries and excluded scopes remain unknown.
 
 `coverage.retention` states the boundary of that history: `ledgerStartedAt` is when
 this relay's memory began, `prunedTerminalRuns` and `prunedTerminalOutbox` count what
 the caps dropped since (ledger-wide counts, not only this owner's rows),
 `oldestRetainedRunAt` is the oldest retained owner run of any status (an unfinished run
 can make it older than every surviving terminal run, so it is a conservative bound) and
-`retainedBeforeLedgerStart` counts runs a graceful restart handed over. A cut older
-than `ledgerStartedAt` cannot be continued from this ledger: record the gap with its
-two clocks instead of inferring a cause, and compare `ledgerStartedAt` across reads to
-see that the relay restarted between them. Nothing is persisted to recover the
-earlier interval; the owning agent's saved receipts remain the durable record.
+`retainedBeforeLedgerStart` counts runs from before that, saved or handed over by an
+earlier relay. `historySavedAt` is when an earlier relay last saved its runs, null when
+none did. A later `ledgerStartedAt` than in your last read means the relay restarted;
+when `historySavedAt` is just before it, the stop was orderly and the earlier runs are
+listed. A crash saves nothing: runs settled between `historySavedAt` and
+`ledgerStartedAt` are then missing, so record that gap with its two clocks instead of
+inferring a cause. The owning agent's saved receipts remain the durable record.
 
 Delivery records identify queued/sent/failed/unknown state and whether a retained
 Telegram receipt contains a valid clock and returned message IDs (only their count

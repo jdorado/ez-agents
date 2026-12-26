@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { createHash } from 'node:crypto'
-import { mkdtemp, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm, stat, symlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
 import { execFile } from 'node:child_process'
@@ -9,8 +9,8 @@ import { promisify } from 'node:util'
 import { ownerRun } from './helpers/owner-run.js'
 import { serveTestLedger } from './helpers/ledger.js'
 import { RunStore, retentionBoundary } from '../src/runs.js'
-import { ControlStore } from '../src/control-state.js'
-import { runEvidence, projectRunEvidence } from '../src/run-evidence.js'
+import { ControlStore, ownerEpoch } from '../src/control-state.js'
+import { runEvidence, projectRunEvidence, saveRunHistory } from '../src/run-evidence.js'
 
 async function fixture(t: test.TestContext) {
   const dir = await mkdtemp(join(tmpdir(), 'ez-evidence-'))
@@ -159,4 +159,40 @@ test('evidence counts outbox items the cap dropped and owner runs retained from 
   const after = await runEvidence(dir, { limit: 1 })
   assert.deepEqual([after.coverage.retention.prunedTerminalOutbox, after.coverage.retention.prunedTerminalRuns, after.coverage.retention.retainedBeforeLedgerStart], [2, 0, 1])
   assert.equal(after.runs[0].deliveries.length, 2000)
+})
+
+test('settled runs and their deliveries stay readable after a restart, without prose, prompts or schedule effects', async t => {
+  const { dir, runs, owner } = await fixture(t)
+  const secret = 'private prompt or report'
+  const sent = await runs.enqueueMessage('owner_run', secret)
+  await runs.claimOutbox(sent.id); await runs.markOutboxSent(sent.id, [7])
+  await runs.create({ id: 'still_running', ownerId: owner.id, ownerEpoch: ownerEpoch(owner), chatId: owner.telegramChatId, telegramUserId: owner.telegramUserId, texts: [secret] })
+  await runs.patch('still_running', { status: 'running' })
+  await runs.patch('owner_run', { status: 'failed', endedAt: new Date().toISOString(), interrupted: true, failureReason: secret })
+  const before = (await runEvidence(dir)).runs.find(run => run.id === 'owner_run')
+  await saveRunHistory(dir)
+  const file = join(dir, 'run-history.json'), saved = await readFile(file, 'utf8')
+  assert.equal((await stat(file)).mode & 0o777, 0o600)
+  assert.ok(!saved.includes(secret))
+  assert.deepEqual(JSON.parse(saved).runs.map((run: { id: string }) => run.id), ['owner_run'], 'only settled runs are history')
+
+  // A second path to the same control state has an empty ledger, as the next relay process would.
+  const next = dir + '-next'
+  await symlink(dir, next); t.after(() => rm(next, { force: true }))
+  const after = await runEvidence(next)
+  assert.deepEqual(after.runs.map(run => run.id), ['owner_run'])
+  assert.deepEqual(after.runs[0], JSON.parse(JSON.stringify(before)))
+  assert.equal(after.runs[0].deliveries[0].receiptVerified, true)
+  assert.equal(after.coverage.retention.historySavedAt, JSON.parse(saved).savedAt)
+  assert.deepEqual(await new RunStore(next).list(), [], 'history never re-enters the ledger, so an old interrupted run holds no schedule')
+
+  // The next stop keeps the earlier rows even though its own ledger never had them.
+  await saveRunHistory(next)
+  assert.deepEqual((await runEvidence(next)).runs.map(run => run.id), ['owner_run'])
+  // Another pairing sees none of it, and damage never blocks the read.
+  await writeFile(file, JSON.stringify({ ...JSON.parse(saved), pairedAt: '2020-01-01T00:00:00.000Z' }))
+  assert.deepEqual((await runEvidence(next)).runs, [])
+  await writeFile(file, '{not json')
+  assert.deepEqual((await runEvidence(next)).runs, [])
+  assert.equal((await runEvidence(next)).coverage.retention.historySavedAt, null)
 })

@@ -35,6 +35,7 @@ import { attemptFailure, continuationLine, nativeErrorObserver, nextSetup, quota
 import { telemetryObserver } from './run-telemetry.js'
 import { assertScheduledModel } from './model-policy.js'
 import { isHostRunId } from './host-executor-protocol.js'
+import { saveRunHistory } from './run-evidence.js'
 import { RunStore, activeSetup, saveRunHandoff, takeRunHandoff, type RunRecord } from './runs.js'
 import { splitTelegramText } from './reply.js'
 import { markdownToTelegramHtml, escapeHtml } from './format.js'
@@ -1539,6 +1540,9 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
       for (const child of handoff.keys()) { handedOff.add(child); child.kill('SIGKILL') }
     })
     drainingHandoff=handedRecords.length>0
+    // Saved now in case the stop grace period runs out, and again once everything has settled.
+    const keepHistory = () => saveRunHistory(config.controlDir).catch(error => console.error('Run history not saved', safeError(error)))
+    await keepHistory()
     if(deliveryServer)await deliveryServer.stop()
     else if(drainingHandoff){await outboxWork?.catch(() => {});await drainOutbox(undefined,true)}
     if(handedRecords.length)await saveRunHandoff(config.controlDir,handedRecords)
@@ -1557,6 +1561,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
     })
     await Promise.all(completions)
     await Promise.all([taskWork, outboxWork].map(work => work?.catch(() => {})))
+    await keepHistory()
     try {
       if (bot?.isRunning()) await bot.stop()
     } finally {

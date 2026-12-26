@@ -1,4 +1,7 @@
 import { createHash } from 'node:crypto'
+import { readFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import { writeAtomic } from './atomic-write.mjs'
 import { readOnlyOwner, requireOwnerExecution } from './execution-authority.js'
 import { ownsRun, assertId } from './identity.js'
 import { RunStore, retainedOutbox, retentionBoundary, type RunRecord, type StoredOutboxItem } from './runs.js'
@@ -72,6 +75,41 @@ export function projectRunEvidence(runs: RunRecord[], outbox: StoredOutboxItem[]
     }))
 }
 
+// Evidence rows of settled runs from before this relay started. A graceful stop (every update) writes
+// them; only evidence reads them, so an old run never re-enters the ledger or holds a schedule.
+const MAX_EARLIER_RUNS = 2000
+type EvidenceRow = ReturnType<typeof projectRunEvidence>[number]
+type History = { savedAt: string | null; runs: EvidenceRow[] }
+const historyFile = (controlDir: string) => join(controlDir, 'run-history.json')
+
+const readHistory = async (controlDir: string, owner: Owner): Promise<History> => {
+  try {
+    const value = JSON.parse(await readFile(historyFile(controlDir), 'utf8')) as { version?: unknown; pairedAt?: unknown; savedAt?: unknown; runs?: unknown }
+    if (value.version !== 1 || !Array.isArray(value.runs) || !clock(value.savedAt)) throw new Error('Invalid run history')
+    // History belongs to the pairing that produced it.
+    if (value.pairedAt !== owner.pairedAt) return { savedAt: null, runs: [] }
+    return { savedAt: value.savedAt as string, runs: value.runs as EvidenceRow[] }
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== 'ENOENT') console.error('Ignoring unreadable run history', error instanceof Error ? error.message : 'Unknown error')
+    return { savedAt: null, runs: [] }
+  }
+}
+
+const withEarlier = (earlier: EvidenceRow[], current: EvidenceRow[]): EvidenceRow[] => {
+  const live = new Set(current.map(run => run.id))
+  return [...earlier.filter(run => !live.has(run.id)), ...current]
+    .sort((a, b) => a.createdAt.localeCompare(b.createdAt) || a.id.localeCompare(b.id))
+}
+
+export async function saveRunHistory(controlDir: string): Promise<void> {
+  const owner = await readOnlyOwner(controlDir)
+  if (!owner) return
+  const settled = projectRunEvidence(await new RunStore(controlDir).list(), retainedOutbox(controlDir), owner)
+    .filter(run => run.status !== 'queued' && run.status !== 'running')
+  const runs = withEarlier((await readHistory(controlDir, owner)).runs, settled).slice(-MAX_EARLIER_RUNS)
+  await writeAtomic(historyFile(controlDir), JSON.stringify({ version: 1, savedAt: new Date().toISOString(), pairedAt: owner.pairedAt, runs }))
+}
+
 export type EvidenceOptions = { callerRunId?: string; runId?: string; offset?: number; limit?: number; expected?: string }
 
 export async function runEvidence(controlDir: string, options: EvidenceOptions = {}) {
@@ -87,7 +125,8 @@ export async function runEvidence(controlDir: string, options: EvidenceOptions =
   }
   const owner = await readOnlyOwner(controlDir)
   if (!owner) throw new Error('No authorized owner')
-  const retained = projectRunEvidence(await new RunStore(controlDir).list(), retainedOutbox(controlDir), owner)
+  const history = await readHistory(controlDir, owner)
+  const retained = withEarlier(history.runs, projectRunEvidence(await new RunStore(controlDir).list(), retainedOutbox(controlDir), owner))
   const records = retained.filter(run => options.runId === undefined || run.id === assertId(options.runId))
   const boundary = retentionBoundary(controlDir)
   if (options.runId !== undefined && !records.length) throw new Error('Unknown owner run')
@@ -98,10 +137,10 @@ export async function runEvidence(controlDir: string, options: EvidenceOptions =
   return { schemaVersion: 1, readStartedAt, observedAt: new Date().toISOString(), snapshotSha256,
     coverage: { scope: 'current-owner Telegram foreground and scheduled runs', total: records.length, offset, limit, returned: page.length,
       nextOffset: offset + page.length < records.length ? offset + page.length : null,
-      history: 'relay memory; resets on restart; at most 2000 terminal runs and 2000 terminal outbox items retained',
-      // Rows before ledgerStartedAt are gone unless a graceful stop handed the run over; terminal rows the caps
-      // dropped since then are counted. A cut older than ledgerStartedAt cannot be continued from this ledger.
-      retention: { ...boundary, oldestRetainedRunAt: retained[0]?.createdAt ?? null,
+      history: 'relay memory (at most 2000 terminal runs and 2000 terminal outbox items) plus at most 2000 settled runs saved when a relay stops; a crash loses the runs since the last start',
+      // Rows before ledgerStartedAt come from the history an earlier relay saved when it stopped, or from a run it
+      // handed over. historySavedAt is that relay's stop: runs it settled after a crash or a killed stop are missing.
+      retention: { ...boundary, historySavedAt: history.savedAt, oldestRetainedRunAt: retained[0]?.createdAt ?? null,
         retainedBeforeLedgerStart: retained.filter(run => Date.parse(run.createdAt) < Date.parse(boundary.ledgerStartedAt)).length },
       completeness: 'retained records only; older history and unassociated deliveries unknown',
       excluded: ['external tasks', 'isolated tasks', 'application/channel runs', 'native sessions', 'tool/delegation events', 'failure/review prose', 'message content', 'recipient-side content readback'] },
