@@ -345,13 +345,12 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
   // A waiting occurrence has not failed, so nothing else tells the owner it did not run on time.
   // One message per occurrence, and only for recorded quota: a run queued behind another run's probe is not out of quota.
   // Not awaited: callers can hold the start lock, and a slow Telegram must not stop other launches.
-  const quotaNoticed = new Set<string>()
   const waitForQuota = async (run: RunRecord, waiting: QuotaWait, owner: Owner): Promise<void> => {
     await runs.patch(run.id, { status: 'queued', quotaWait: waiting, pid: undefined })
-    if (!bot || run.application || run.delivery || run.chatId === undefined || quotaNoticed.has(run.id)) return
+    if (!bot || run.application || run.delivery || run.chatId === undefined || (await runs.get(run.id))?.quotaNoticed) return
     const recorded = quotaWait(await setupCandidates(config.controlDir, run.execution!), await control.scheduledSetupHealth(owner))
     if (!recorded) return
-    quotaNoticed.add(run.id)
+    await runs.patch(run.id, { quotaNoticed: true })
     void sendChat(run.chatId, quotaWaitNotice(run.scheduled!, recorded)).catch(error => console.error('Quota wait notice not sent', run.id, safeError(error)))
   }
 
@@ -1492,7 +1491,9 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
   // receipts. Never relaunch; existing loops still revoke and cancel them. An
   // unknown outcome is recorded interrupted, which holds its schedule.
   const adoptHandoff = async (): Promise<void> => {
-    const handed = await takeRunHandoff(config.controlDir)
+    const { running: handed, waiting } = await takeRunHandoff(config.controlDir)
+    // Queued as before: dispatch rechecks owner, schedule and quota.
+    for (const run of waiting) await runs.adopt(run).catch(error => console.error('Waiting run not kept', run.id, safeError(error)))
     if (!await hostTransport()) { if (handed.length) console.error('Ignoring run handoff without host transport', handed.length); return }
     // Admit every record before the first attach, so no trigger races a hold.
     const admitted = (await Promise.all(handed.map(run => runs.adopt(run).catch(() => null)))).filter((run): run is RunRecord => run !== null)
@@ -1528,13 +1529,14 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
     let handedRecords:RunRecord[]=[]
     // Hand off running host work before any wait can outlast the stop grace
     // period. The lock lets an in-flight launch register; later ones see shutdown.
-    if (await hostTransport()) await withStartLock(async () => {
+    const host = await hostTransport()
+    await withStartLock(async () => {
       const handoff = new Map<ChildProcess, RunRecord>()
-      for (const child of [...(activeChild ? [activeChild] : []), ...background.values()]) {
+      if (host) for (const child of [...(activeChild ? [activeChild] : []), ...background.values()]) {
         const run = childRuns.has(child) ? await runs.get(childRuns.get(child)!) : null
         if (run?.status === 'running' && !ownerStopped.has(child) && child.exitCode === null && child.signalCode === null) handoff.set(child, run)
       }
-      if (!handoff.size) return
+      if (!handoff.size) return saveRunHandoff(config.controlDir, []).catch(error => console.error('Waiting runs not saved', safeError(error)))
       try { handedRecords=[...handoff.values()];await saveRunHandoff(config.controlDir, handedRecords) }
       catch (error) { console.error('Run handoff failed; stopping host work', safeError(error)); return }
       // SIGKILL leaves no cancel marker, so the host keeps each executor running.
@@ -1547,7 +1549,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
     await keepHistory(false)
     if(deliveryServer)await deliveryServer.stop()
     else if(drainingHandoff){await outboxWork?.catch(() => {});await drainOutbox(undefined,true)}
-    if(handedRecords.length)await saveRunHandoff(config.controlDir,handedRecords)
+    await saveRunHandoff(config.controlDir,handedRecords)
     deliveryServer = null
     await applicationChannel.stop()
     wakePollRetry?.()

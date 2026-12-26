@@ -153,7 +153,8 @@ record, or an adoption failure) is recorded failed and interrupted, which holds
 its schedule until an explicit edit; the host is asked to cancel it. A request
 the host had not claimed before the relay stopped is failed by the host without
 starting. Records older than 24 hours are ignored, and the file is removed on
-every start. Queued runs are still dropped. Accepted deliveries are drained before listener shutdown completes; settled receipts for handed-off runs move with the handoff. A connection failure during a declared upgrade swap waits for the relay; an accepted timeout is never retried.
+every start. Scheduled runs waiting for quota
+are handed over too, on every transport, and queued again; other queued runs are still dropped. Accepted deliveries are drained before listener shutdown completes; settled receipts for handed-off runs move with the handoff. A connection failure during a declared upgrade swap waits for the relay; an accepted timeout is never retried.
 A `409 Conflict` still requires the operator to stop the competing poller; it
 remains unhealthy after the startup grace. Pending and uncertain deliveries keep
 their existing receipt semantics; executor stdout is not replayed as a reply.
