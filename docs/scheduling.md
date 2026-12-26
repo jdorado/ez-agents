@@ -232,7 +232,11 @@ Waiting occurrences share one probe per login until native work is accepted.
 `/status`, the queued/running-work view and `quotaWait` in `ezenciel-agents-schedule list` and `show` report
 waiting and the next check. A waiting run has not failed: `failures` and an `unreviewed-failures` condition do not see it.
 The owner gets one Telegram message per occurrence when recorded quota first blocks it; a run queued
-behind another run's probe, or one that delivers to an application, sends none. A restart drops waiting occurrences.
+behind another run's probe, or one that delivers to an application, sends none. A graceful stop,
+as in every update, keeps waiting occurrences: the next relay queues them again under the same run ID,
+with their attempts, and sends no second message. A crash,
+more than 24 hours without a relay, or a downgrade to a version before 0.111.0 still drops them. Without host
+transport, so does a stop while the occurrence is being retried.
 
 After adding credits or manually resetting a provider limit, use either:
 
@@ -253,8 +257,8 @@ interrupted, edited, foreign-owner and other failed runs cannot be retried this 
 Prior attempts and stopped native-session references remain in the same run.
 After partial work, the engine receives the existing factual continuation line
 and reconciles effects from its own records. Core reconstructs no history.
-Cooldowns persist in owner control state; waiting run records follow the existing
-relay-memory retention contract and do not survive a restart. Core never purchases
+Cooldowns persist in owner control state; a waiting run record is handed to the next
+relay by a graceful stop and lost in a crash. Core never purchases
 credits, enables overage or consumes reset credits.
 
 ## Registered script schedules
@@ -431,7 +435,8 @@ Stopping the relay also stops its workers, except on host-capable agents: a
 graceful relay stop hands running host-transport runs to the next relay, which
 adopts them without relaunching (see [Docker runtime](docker-runtime.md)). A
 request the host had not yet claimed when the relay stopped is failed by the host
-without starting. Run and delivery records are otherwise relay memory: a process
+without starting. Occurrences waiting for quota are handed over the same way, on every
+transport. Run and delivery records are otherwise relay memory: a process
 restart drops in-flight runs and queued deliveries by design, so the next
 eligible occurrence dispatches normally and nothing is replayed from disk. How each schedule's
 newest settled run ended (run ID, status, time, first line of a failure) is kept in

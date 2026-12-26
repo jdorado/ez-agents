@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.111.0
+
+- A scheduled run that waits for quota now survives an update. It lived only in relay memory, so an update during the wait dropped the occurrence without a trace. A relay that stops in order hands waiting runs to the next one, which queues them again under the same run ID with their attempts and earlier delivery receipts, and rechecks owner, schedule and quota before it runs them. The owner is told once per occurrence. A crash still drops them.
+
 ## 0.110.0
 
 - Run and delivery evidence survives updates, starting with the first update after this one. Run records live in relay memory and every update restarts the relay, so an audit after an update could not tell whether earlier runs completed or their messages arrived. A relay that stops in order now saves the rows `ezenciel-agents-schedule evidence` shows for its settled runs (at most 2000; no prompt, message or failure text), and later reads include them. Old runs do not re-enter the ledger, so none can hold a schedule. `coverage.retention.savedRelays` lists the intervals the saved rows cover; a crash still loses the runs since the relay started.

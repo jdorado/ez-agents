@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises'
+import {symlink,mkdir, mkdtemp,readFile, rm, writeFile } from 'node:fs/promises'
 import { writeAtomic } from '../src/atomic-write.mjs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
@@ -8,7 +8,7 @@ import { spawn } from 'node:child_process'
 import { once } from 'node:events'
 import { createRelay } from '../src/index.js'
 import { ControlStore } from '../src/control-state.js'
-import { RunStore, activeSetup } from '../src/runs.js'
+import { RunStore, activeSetup, retainedOutbox } from '../src/runs.js'
 import { runEvidence } from '../src/run-evidence.js'
 import { Scheduler } from '../src/scheduler.js'
 import { CliUnavailableError, EXECUTOR_REGISTRY, type ExecutorOptions } from '../src/executor.js'
@@ -814,6 +814,61 @@ test('a single saved Codex setup waits for its reported reset and completes with
   } finally { await f.close() }
 })
 
+test('a run waiting for quota survives a graceful stop: same run, one notice, completed by the next relay',async()=>{
+  const resetAt=new Date(Date.now()+2500).toISOString()
+  const f=await fixture('wait-update',[{lines:[startupLine({workBegan:false,rejection:{category:'quota',resetAt}})],code:1}],[],codexA)
+  // A second path to the same state has an empty ledger, as the next relay process would.
+  const next=f.dir+'-next';await symlink(f.dir,next)
+  try {
+    await until(async()=>Boolean((await f.runs.get(f.run.id))?.quotaWait))
+    await until(async()=>f.sent.some(text=>text.includes('is waiting, not done')))
+    const earlier=await f.runs.enqueueMessage(f.run.id,'Partial report')
+    await f.runs.claimOutbox(earlier.id);await f.runs.markOutboxSent(earlier.id,[9])
+    await f.relay.stop()
+    const handoff=await readFile(join(f.dir,'run-handoff.json'),'utf8')
+    await createRelay({workspace:f.dir,controlDir:next,pairingTtlMs:1000,executorTimeoutMs:0,executorCli:'codex',telegramBotToken:'fixture'}).stop()
+    assert.equal(await readFile(join(f.dir,'run-handoff.json'),'utf8'),handoff,'a relay that never took over leaves the handoff alone')
+    let launched=0
+    const sent:string[]=[],runs=new RunStore(next)
+    const relay=createRelay({workspace:f.dir,controlDir:next,pairingTtlMs:1000,executorTimeoutMs:0,executorCli:'codex',telegramBotToken:'fixture'},async()=>{
+      launched++;const child=spawn(process.execPath,['-e',`console.log(${JSON.stringify(JSON.stringify(startupLine({workBegan:true})))})`]);await once(child,'spawn');return {child,cleanup:async()=>{},stdout:''}
+    })
+    relay.bot.api.config.use(async(_prev,method,payload)=>{if(method==='sendMessage')sent.push((payload as {text:string}).text);return {ok:true,result:{message_id:43}} as never})
+    await relay.adoptHandoff()
+    const kept=(await runs.get(f.run.id))!
+    assert.equal(kept.status,'queued');assert.equal(kept.quotaWait!.retryAt,resetAt);assert.equal(kept.attempts!.length,1);assert.equal(kept.quotaNoticed,true)
+    assert.deepEqual([...retainedOutbox(next)].map(item=>[item.id,item.state]),[[earlier.id,'sent']],'an earlier delivery stays on record')
+    await relay.drainSources();assert.equal(launched,0,'still waiting before the reset')
+    await new Promise(resolve=>setTimeout(resolve,Math.max(0,Date.parse(resetAt)-Date.now()+20)))
+    await relay.drainSources()
+    await until(async()=>(await runs.get(f.run.id))!.status==='completed')
+    assert.equal(launched,1)
+    assert.equal((await runs.list()).filter(r=>r.scheduled?.id==='daily').length,1)
+    assert.ok(!sent.some(text=>text.includes('is waiting, not done')),'the owner was already told')
+    await relay.stop()
+  } finally { await rm(next,{force:true});await f.close() }
+})
+
+test('a waiting run whose schedule was removed before the next relay is cancelled, not run',async()=>{
+  const f=await fixture('wait-removed',[{lines:[startupLine({workBegan:false,rejection:{category:'quota',resetAt:new Date(Date.now()+300).toISOString()}})],code:1}],[],codexA)
+  const next=f.dir+'-next';await symlink(f.dir,next)
+  try {
+    await until(async()=>Boolean((await f.runs.get(f.run.id))?.quotaWait))
+    await f.relay.stop()
+    const saved=await f.scheduler.get('daily')
+    await f.scheduler.remove(saved.id)
+    let launched=0
+    const relay=createRelay({workspace:f.dir,controlDir:next,pairingTtlMs:1000,executorTimeoutMs:0,executorCli:'codex',telegramBotToken:'fixture'},async()=>{launched++;throw new Error('must not launch')})
+    relay.bot.api.config.use(async()=>({ok:true,result:{message_id:44}}) as never)
+    await relay.adoptHandoff()
+    await new Promise(resolve=>setTimeout(resolve,350))
+    await relay.drainSources()
+    assert.equal((await new RunStore(next).get(f.run.id))!.status,'cancelled')
+    assert.equal(launched,0)
+    await relay.stop()
+  } finally { await rm(next,{force:true});await f.close() }
+})
+
 test('credits-required waits for explicit retry; the owner Telegram command wakes it without inference',async()=>{
   const event={type:'rate_limit_event',rate_limit_info:{status:'rejected',errorCode:'credits_required'}}
   assert.equal(observe(event,quota).rejection!.category,'credits-required')
@@ -853,6 +908,7 @@ test('waiting tasks share one login probe and leave the execution slot available
     await until(async()=>noticed().length===2)
     await new Promise(resolve=>setTimeout(resolve,1200)) // sends to one chat are paced a second apart
     assert.deepEqual(noticed(),['daily','second'],'a run behind a probe is not reported as out of quota')
+    assert.equal((await f.runs.get(lateRun.id))!.quotaNoticed,undefined,'so a later relay can still report it')
     const third=await f.scheduler.save({...first,id:'third',execution:{...first.execution!,preset:codexA}})
     await f.scheduler.trigger(third.id,third.revision,'third',f.owner,f.runs)
     await f.relay.drainSources()

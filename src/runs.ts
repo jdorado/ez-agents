@@ -41,6 +41,8 @@ export type RunRecord = {
   attempts?: SetupAttempt[]
   // Queued quota wait, also retained while its availability probe starts.
   quotaWait?: QuotaWait
+  // The owner was told that this occurrence waits for quota; it travels with the run, so they are told once.
+  quotaNoticed?: true
   attemptRound?: number
   // Owner-enabled run telemetry, fixed when the run starts.
   telemetry?: true
@@ -176,7 +178,8 @@ export const newRunId = (): string => `r_${Date.now().toString(36)}_${randomByte
 
 // The one exception to memory-only runs: a graceful relay stop hands its
 // running host-transport runs to the next relay, whose executors outlive it.
-// The next relay adopts and watches them; it never relaunches one.
+// The next relay adopts and watches them; it never relaunches one. Occurrences
+// waiting for quota travel with them and stay queued.
 const handoffFile = (controlDir: string): string => join(controlDir, 'run-handoff.json')
 const handedRun = (value: unknown): value is RunRecord => {
   const run = value as RunRecord
@@ -186,37 +189,49 @@ const handedRun = (value: unknown): value is RunRecord => {
     (run.external === undefined || validOrigin(run.external)) && (run.application === undefined || validApplicationOrigin(run.application)))
 }
 
+// A scheduled occurrence waiting for quota has no process to hand over; the next relay queues it again.
+const waitingRun = (value: unknown): value is RunRecord => {
+  const run = value as RunRecord
+  return Boolean(run?.quotaWait && run.scheduled && run.execution && !run.script) && handedRun({ ...run, status: 'running' }) && run.status === 'queued'
+}
+
 export const saveRunHandoff = async (controlDir: string, records: RunRecord[]): Promise<void> => {
+  const waiting = [...runsFor(controlDir).values()].filter(waitingRun)
+  // Nothing to hand over: a relay that never took over must not erase what the previous one saved.
+  if (!records.length && !waiting.length) return
   const file = handoffFile(controlDir)
-  const ids=new Set(records.map(run=>run.id))
+  const ids=new Set([...records, ...waiting].map(run=>run.id))
   const receipts=[...outboxFor(controlDir).values()].filter(item=>item.runId&&ids.has(item.runId)&&(item.state==='sent'||item.state==='failed'))
-  await writeAtomic(file, JSON.stringify({ version: 1, writtenAt: new Date().toISOString(), runs: records, receipts }))
+  await writeAtomic(file, JSON.stringify({ version: 1, writtenAt: new Date().toISOString(), runs: records, receipts, ...(waiting.length ? { waiting } : {}) }))
 }
 
 const HANDOFF_MAX_AGE_MS = 24 * 60 * 60 * 1000
 
 // Reads and removes the record. An unreadable, corrupt or stale record adopts
 // nothing: the relay then asks the host to stop those executors, like a restart without handoff.
-export const takeRunHandoff = async (controlDir: string, now = Date.now()): Promise<RunRecord[]> => {
+export const takeRunHandoff = async (controlDir: string, now = Date.now()): Promise<{ running: RunRecord[]; waiting: RunRecord[] }> => {
   try {
     let raw: string
     try { raw = await readFile(handoffFile(controlDir), 'utf8') }
-    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return []; throw error }
+    catch (error) { if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { running: [], waiting: [] }; throw error }
     await rm(handoffFile(controlDir))
-    const value = JSON.parse(raw) as { version?: unknown; writtenAt?: unknown; runs?: unknown; receipts?: unknown }
+    const value = JSON.parse(raw) as { version?: unknown; writtenAt?: unknown; runs?: unknown; receipts?: unknown; waiting?: unknown }
     const age = now - Date.parse(typeof value.writtenAt === 'string' ? value.writtenAt : '')
     if (value.version !== 1 || !(age >= -60_000 && age <= HANDOFF_MAX_AGE_MS)) throw new Error('Invalid or stale run handoff')
     if (!Array.isArray(value.runs) || value.runs.length > 100) throw new Error('Invalid run handoff')
     const valid = value.runs.filter(handedRun)
     if (valid.length !== value.runs.length) console.error('Ignoring invalid handed-off runs', value.runs.length - valid.length)
-    const ids=new Set(valid.map(run=>run.id))
+    const once = (list: RunRecord[]) => [...new Map(list.map(run => [run.id, run])).values()]
+    const running = new Set(valid.map(run => run.id))
+    const waiting = Array.isArray(value.waiting) && value.waiting.length <= 1000 ? once(value.waiting.filter(waitingRun).filter(run => !running.has(run.id))) : []
+    const ids=new Set([...running, ...waiting.map(run=>run.id)])
     if(Array.isArray(value.receipts)&&value.receipts.length<=MAX_TERMINAL_OUTBOX){
       for(const item of value.receipts as StoredOutboxItem[])if(item&&typeof item.id==='string'&&/^[a-zA-Z0-9_-]+$/.test(item.id)&&item.runId&&ids.has(item.runId)&&(item.state==='sent'||item.state==='failed'))outboxFor(controlDir).set(item.id,item)
     }
-    return [...new Map(valid.map(run => [run.id, run])).values()]
+    return { running: once(valid), waiting }
   } catch (error) {
     console.error('Ignoring unreadable run handoff', error instanceof Error ? error.message : 'Unknown error')
-    return []
+    return { running: [], waiting: [] }
   }
 }
 
@@ -290,18 +305,18 @@ export class RunStore {
     return runsFor(this.controlDir).get(id) ?? null
   }
 
-  // Re-admit a run from the previous relay's handoff; its executor is already running.
+  // Re-admit a run from the previous relay's handoff: its executor is already running, or it waits for quota.
   async adopt(run: RunRecord): Promise<RunRecord> {
-    if (!handedRun(run)) throw new Error('Invalid handed-off run')
+    if (!handedRun(run) && !waitingRun(run)) throw new Error('Invalid handed-off run')
     const existing = runsFor(this.controlDir).get(run.id)
-    if (existing && existing.status !== 'running') throw new Error('Handed-off run already settled')
+    if (existing && existing.status !== run.status) throw new Error('Handed-off run already settled')
     runsFor(this.controlDir).set(run.id, run)
     return run
   }
 
   async patch(
     id: string,
-    change: Partial<Pick<RunRecord, 'status' | 'startedAt' | 'endedAt' | 'pid' | 'nativeSessionId' | 'interrupted' | 'blockReason' | 'backendSubmitted' | 'replyOnly' | 'exitCode' | 'failureReason' | 'failure' | 'failureReview' | 'externalReleased' | 'output' | 'timedOut' | 'attempts' | 'quotaWait' | 'attemptRound' | 'telemetry' | 'steeredInto'>>,
+    change: Partial<Pick<RunRecord, 'status' | 'startedAt' | 'endedAt' | 'pid' | 'nativeSessionId' | 'interrupted' | 'blockReason' | 'backendSubmitted' | 'replyOnly' | 'exitCode' | 'failureReason' | 'failure' | 'failureReview' | 'externalReleased' | 'output' | 'timedOut' | 'attempts' | 'quotaWait' | 'quotaNoticed' | 'attemptRound' | 'telemetry' | 'steeredInto'>>,
   ): Promise<RunRecord> {
     const store = runsFor(this.controlDir)
     const run = store.get(id)
