@@ -123,6 +123,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
   const handedOff = new WeakSet<ChildProcess>()
   let activeChild: ChildProcess | null = null
   let runtimeStarted = false
+  let refusedStart = false
   let shuttingDown = false
   let wakePollRetry: (() => void) | undefined
   const pollingAbort = new AbortController()
@@ -1541,8 +1542,9 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
     })
     drainingHandoff=handedRecords.length>0
     // Saved now in case the stop grace period runs out, and again once everything has settled.
-    const keepHistory = () => saveRunHistory(config.controlDir).catch(error => console.error('Run history not saved', safeError(error)))
-    await keepHistory()
+    // Another relay owns this state: its history is not ours to write.
+    const keepHistory = async (complete: boolean) => { if (!refusedStart) await saveRunHistory(config.controlDir, complete).catch(error => console.error('Run history not saved', safeError(error))) }
+    await keepHistory(false)
     if(deliveryServer)await deliveryServer.stop()
     else if(drainingHandoff){await outboxWork?.catch(() => {});await drainOutbox(undefined,true)}
     if(handedRecords.length)await saveRunHandoff(config.controlDir,handedRecords)
@@ -1561,7 +1563,7 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
     })
     await Promise.all(completions)
     await Promise.all([taskWork, outboxWork].map(work => work?.catch(() => {})))
-    await keepHistory()
+    await keepHistory(true)
     try {
       if (bot?.isRunning()) await bot.stop()
     } finally {
@@ -1577,8 +1579,10 @@ export const createRelay = (config: Config, launch = startExecutorJob) => {
       // The delivery socket is the cross-process ledger transport and the
       // single-relay guard (replacing relay.lock): a live sibling answers the
       // ping and this relay refuses to split-brain the agent.
-      if (await deliverySocketAlive(deliverySocketPath(config.controlDir)).catch(() => false))
+      if (await deliverySocketAlive(deliverySocketPath(config.controlDir)).catch(() => false)) {
+        refusedStart = true
         throw new Error(`Another relay owns ${config.controlDir}; stop it before starting a second one`)
+      }
       const deliveryTcpPort = Number(process.env.EZ_DELIVERY_TCP_PORT ?? '')
       deliveryServer = await serveDeliverySocket(config.controlDir, handleDeliveryOp, {
         beforeClose:async()=>{if(drainingHandoff){await outboxWork?.catch(()=>{});await drainOutbox(undefined,true)}},

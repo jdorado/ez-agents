@@ -527,14 +527,16 @@ the caps dropped since (ledger-wide counts, not only this owner's rows),
 `oldestRetainedRunAt` is the oldest retained owner run of any status (an unfinished run
 can make it older than every surviving terminal run, so it is a conservative bound) and
 `retainedBeforeLedgerStart` counts runs from before that, saved or handed over by an
-earlier relay. `historySavedAt` is when an earlier relay last saved its runs, null when
-none did. A later `ledgerStartedAt` than in your last read means the relay restarted;
-when `historySavedAt` is just before it, the stop was orderly and the earlier runs are
-listed. A crash saves nothing: runs settled between `historySavedAt` and
-`ledgerStartedAt` are then missing, so record that gap with its two clocks instead of
-inferring a cause. The owning agent's saved receipts remain the durable record.
+earlier relay. `savedRelays` lists the latest 50 earlier relays that saved their runs, each
+with the interval it covers (`from`, `to`). `complete: false` means its stop was cut
+short, so runs and deliveries that ended during the stop may be missing. A crash saves
+nothing: any time between those intervals, or between the last `to` and
+`ledgerStartedAt`, may hold runs that were lost, so record that gap with its clocks
+instead of inferring a cause. `droppedSavedRuns` counts saved runs past the limit. A
+saved delivery that was still queued when its relay ended is `not-sent`. A new pairing
+or Telegram link starts with no saved history. The owning agent's saved receipts remain the durable record.
 
-Delivery records identify queued/sent/failed/unknown state and whether a retained
+Delivery records identify queued/sent/failed/unknown/not-sent state and whether a retained
 Telegram receipt contains a valid clock and returned message IDs (only their count
 is exported). The submitted UTF-8 text/voice-text hash can be compared to an exact
 canonical source. It does not prove rendered or current recipient-side content;

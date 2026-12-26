@@ -2,7 +2,7 @@
 
 ## 0.110.0
 
-- Run and delivery evidence now survives an update. Run records live in relay memory and every update restarts the relay, so an audit after an update could not tell whether earlier runs completed or their messages arrived. A relay that stops in order now saves the rows `ezenciel-agents-schedule evidence` shows for its settled runs (at most 2000; no prompt, message or failure text), and later reads include them. Old runs do not re-enter the ledger, so none can hold a schedule. `coverage.retention.historySavedAt` says when they were saved; a crash still loses the runs since the relay started.
+- Run and delivery evidence survives updates, starting with the first update after this one. Run records live in relay memory and every update restarts the relay, so an audit after an update could not tell whether earlier runs completed or their messages arrived. A relay that stops in order now saves the rows `ezenciel-agents-schedule evidence` shows for its settled runs (at most 2000; no prompt, message or failure text), and later reads include them. Old runs do not re-enter the ledger, so none can hold a schedule. `coverage.retention.savedRelays` lists the intervals the saved rows cover; a crash still loses the runs since the relay started.
 
 ## 0.109.0
 
